@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
 
     // Volume: tocco breve = qualche passo; tenendo premuto accelera piano.
     private static final int VOL_TAP = 3;          // passi per un tocco
-    private static final int VOL_FIRST_DELAY = 450; // ms prima che parta la ripetizione
+    private static final int VOL_FIRST_DELAY = 400; // ms prima che parta la ripetizione
     private static final int VOL_REPEAT = 160;      // ms tra un passo e l'altro tenendo premuto
     private final Handler volHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService volExec = Executors.newSingleThreadExecutor();
@@ -77,6 +77,8 @@ public class MainActivity extends Activity {
     private volatile int volKnown = -1;   // ultimo volume letto da Volumio
     private long volTouchedAt;            // ultimo tocco sul volume
     private int volRepeats;
+    private int volHeldDir;
+    private long volHeldSince;
     private Runnable volRepeater;
 
     // ---------------- Interfaccia ----------------
@@ -253,28 +255,48 @@ public class MainActivity extends Activity {
         b.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
                 case android.view.MotionEvent.ACTION_DOWN:
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    b.pressLook(true);
                     feedback(v);
                     changeVolume(dir * VOL_TAP);
-                    volRepeats = 0;
-                    volRepeater = new Runnable() {
-                        @Override public void run() {
-                            volRepeats++;
-                            // Accelerazione gentile: 1 passo, poi 2, al massimo 3.
-                            int step = volRepeats < 8 ? 1 : volRepeats < 20 ? 2 : 3;
-                            changeVolume(dir * step);
-                            volHandler.postDelayed(this, VOL_REPEAT);
-                        }
-                    };
-                    volHandler.postDelayed(volRepeater, VOL_FIRST_DELAY);
-                    break;
+                    startVolumeRepeat(dir);
+                    return true;
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
-                    volHandler.removeCallbacksAndMessages(null);
+                    stopVolumeRepeat();
+                    b.pressLook(false);
                     if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) v.performClick();
-                    break;
+                    return true;
+                default:
+                    return true; // il dito si muove un po': si continua a tenere premuto
             }
-            return false; // lascia al tasto la sua animazione
         });
+    }
+
+    /** Finché il dito resta giù, il volume continua a cambiare con accelerazione dolce. */
+    private void startVolumeRepeat(int dir) {
+        stopVolumeRepeat();
+        volHeldDir = dir;
+        volRepeats = 0;
+        volHeldSince = android.os.SystemClock.uptimeMillis();
+        volRepeater = new Runnable() {
+            @Override public void run() {
+                if (volHeldDir != dir) return;
+                volRepeats++;
+                long held = android.os.SystemClock.uptimeMillis() - volHeldSince;
+                // Primi 2 secondi: 1 passo alla volta. Dopo 2 s: più veloce. Dopo 4 s: ancora un po' di più.
+                int step = held < 2000 ? 1 : held < 4000 ? 2 : 3;
+                changeVolume(dir * step);
+                volHandler.postDelayed(this, held < 2000 ? VOL_REPEAT : 110);
+            }
+        };
+        volHandler.postDelayed(volRepeater, VOL_FIRST_DELAY);
+    }
+
+    private void stopVolumeRepeat() {
+        volHeldDir = 0;
+        if (volRepeater != null) volHandler.removeCallbacks(volRepeater);
+        volRepeater = null;
     }
 
     private void changeVolume(int delta) {

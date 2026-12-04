@@ -49,11 +49,17 @@ public class IconButton extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (e.getAction() == MotionEvent.ACTION_DOWN) { pressed = true; animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start(); invalidate(); }
-        if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
-            pressed = false; animate().scaleX(1f).scaleY(1f).setDuration(120).start(); invalidate();
-        }
+        if (e.getAction() == MotionEvent.ACTION_DOWN) pressLook(true);
+        if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) pressLook(false);
         return super.onTouchEvent(e);
+    }
+
+    /** Effetto "tasto schiacciato" (usato anche dai tasti del volume). */
+    public void pressLook(boolean down) {
+        pressed = down;
+        if (down) animate().scaleX(0.92f).scaleY(0.92f).setDuration(80).start();
+        else animate().scaleX(1f).scaleY(1f).setDuration(120).start();
+        invalidate();
     }
 
     @Override
