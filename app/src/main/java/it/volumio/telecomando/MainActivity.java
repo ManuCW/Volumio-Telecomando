@@ -67,6 +67,18 @@ public class MainActivity extends Activity {
     private boolean visible, searching;
     private String lastArt = "";
 
+    // Volume: tocco breve = qualche passo; tenendo premuto accelera piano.
+    private static final int VOL_TAP = 3;          // passi per un tocco
+    private static final int VOL_FIRST_DELAY = 450; // ms prima che parta la ripetizione
+    private static final int VOL_REPEAT = 160;      // ms tra un passo e l'altro tenendo premuto
+    private final Handler volHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService volExec = Executors.newSingleThreadExecutor();
+    private volatile int volTarget = -1;  // volume che vogliamo
+    private volatile int volKnown = -1;   // ultimo volume letto da Volumio
+    private long volTouchedAt;            // ultimo tocco sul volume
+    private int volRepeats;
+    private Runnable volRepeater;
+
     // ---------------- Interfaccia ----------------
 
     @Override
@@ -158,9 +170,9 @@ public class MainActivity extends Activity {
         iconButton(row, IconButton.Icon.NEXT, false, 84, "next");
 
         LinearLayout row2 = buttonRow(root, 18);
-        iconButton(row2, IconButton.Icon.VOL_DOWN, false, 72, "volume&volume=minus");
+        volumeButton(row2, IconButton.Icon.VOL_DOWN, -1);
         iconButton(row2, IconButton.Icon.STOP, false, 72, "stop");
-        iconButton(row2, IconButton.Icon.VOL_UP, false, 72, "volume&volume=plus");
+        volumeButton(row2, IconButton.Icon.VOL_UP, +1);
 
         volumeView = label(root, 12, Typeface.DEFAULT, Color.argb(140, 255, 255, 255), 10);
 
@@ -229,6 +241,69 @@ public class MainActivity extends Activity {
             send(cmd);
         });
         return b;
+    }
+
+    /** Tasto volume: tocco = +/-3, tenuto premuto = sale/scende con accelerazione dolce. */
+    private void volumeButton(LinearLayout row, IconButton.Icon icon, int dir) {
+        IconButton b = new IconButton(this, icon, false);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        lp.leftMargin = dp(12);
+        lp.rightMargin = dp(12);
+        row.addView(b, lp);
+        b.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    feedback(v);
+                    changeVolume(dir * VOL_TAP);
+                    volRepeats = 0;
+                    volRepeater = new Runnable() {
+                        @Override public void run() {
+                            volRepeats++;
+                            // Accelerazione gentile: 1 passo, poi 2, al massimo 3.
+                            int step = volRepeats < 8 ? 1 : volRepeats < 20 ? 2 : 3;
+                            changeVolume(dir * step);
+                            volHandler.postDelayed(this, VOL_REPEAT);
+                        }
+                    };
+                    volHandler.postDelayed(volRepeater, VOL_FIRST_DELAY);
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    volHandler.removeCallbacksAndMessages(null);
+                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP) v.performClick();
+                    break;
+            }
+            return false; // lascia al tasto la sua animazione
+        });
+    }
+
+    private void changeVolume(int delta) {
+        if (host().isEmpty()) {
+            statusView.setText("Prima trova Volumio: ⋮ > Cerca Volumio");
+            return;
+        }
+        volTouchedAt = System.currentTimeMillis();
+        int base = volTarget >= 0 ? volTarget : volKnown;
+        if (base < 0) { // volume ancora sconosciuto: usa il comando semplice
+            send(delta > 0 ? "volume&volume=plus" : "volume&volume=minus");
+            return;
+        }
+        int nv = Math.max(0, Math.min(100, base + delta));
+        if (nv == volTarget) return;
+        volTarget = nv;
+        volumeView.setText("Volume " + nv);
+        volExec.execute(this::flushVolume);
+    }
+
+    /** Manda a Volumio solo l'ultimo valore voluto, senza accodare richieste. */
+    private void flushVolume() {
+        int v = volTarget;
+        if (v < 0 || v == volKnown) return;
+        String host = host();
+        String r = get("http://" + host + "/api/v1/commands/?cmd=volume&volume=" + v, 2500, 4000);
+        if (r != null) volKnown = v;
+        else runOnUiThread(() -> { statusView.setText("Volumio non risponde"); dot(Color.rgb(230, 80, 80)); });
+        handler.postDelayed(this::refresh, 800);
     }
 
     private int dp(int v) {
@@ -426,6 +501,8 @@ public class MainActivity extends Activity {
                         dot("play".equals(status) ? ACCENT : Color.rgb(160, 160, 170));
                         playButton.setIcon("play".equals(status) ? IconButton.Icon.PAUSE : IconButton.Icon.PLAY);
                         int vol = j.optInt("volume", -1);
+                        if (System.currentTimeMillis() - volTouchedAt < 1500) vol = volTarget;
+                        else { volKnown = vol; volTarget = -1; }
                         volumeView.setText(vol >= 0 ? "Volume " + vol + (j.optBoolean("mute") ? " · muto" : "") : "");
                         loadArt(host, clean(j.optString("albumart", "")));
                     } catch (Exception e) {
