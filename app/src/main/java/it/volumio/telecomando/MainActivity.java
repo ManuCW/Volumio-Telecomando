@@ -1,9 +1,13 @@
 package it.volumio.telecomando;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.media.AudioManager;
@@ -15,16 +19,18 @@ import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
+import android.view.ViewOutlineProvider;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.PopupMenu;
 import android.widget.TextView;
 
 import org.json.JSONObject;
@@ -48,19 +54,18 @@ import java.util.concurrent.Executors;
  */
 public class MainActivity extends Activity {
 
-    private static final int BG = Color.rgb(20, 20, 24);
-    private static final int CARD = Color.rgb(50, 50, 58);
-    private static final int ACCENT = Color.rgb(90, 200, 130);
+    private static final int ACCENT = Color.rgb(90, 225, 165);
+    private static final int TEXT_DIM = Color.argb(180, 255, 255, 255);
 
     private SharedPreferences prefs;
-    private EditText hostField;
-    private Button findButton;
     private TextView titleView, artistView, qualityView, statusView, volumeView;
-    private Button playButton;
-    private CheckBox vibraBox, suonoBox;
+    private View statusDot;
+    private ImageView coverView, backdropView;
+    private IconButton playButton;
     private ToneGenerator tone;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private boolean visible, searching;
+    private String lastArt = "";
 
     // ---------------- Interfaccia ----------------
 
@@ -69,67 +74,99 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("impostazioni", MODE_PRIVATE);
         try { tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 60); } catch (Exception e) { tone = null; }
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
+        getWindow().setStatusBarColor(Color.rgb(16, 18, 40));
+        getWindow().setNavigationBarColor(Color.rgb(8, 8, 14));
 
-        int pad = dp(20);
+        FrameLayout frame = new FrameLayout(this);
+        // Sfondo: sfumatura notte (blu -> viola -> nero)
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.rgb(16, 18, 40), Color.rgb(38, 22, 62), Color.rgb(8, 8, 14)});
+        frame.setBackground(bg);
+        // ...con la copertina del brano, sfumata, dietro a tutto
+        backdropView = new ImageView(this);
+        backdropView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        backdropView.setAlpha(0f);
+        frame.addView(backdropView, new FrameLayout.LayoutParams(-1, -1));
+        View veil = new View(this);
+        veil.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                new int[]{Color.argb(150, 10, 10, 24), Color.argb(200, 20, 12, 36), Color.argb(245, 6, 6, 12)}));
+        frame.addView(veil, new FrameLayout.LayoutParams(-1, -1));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setPadding(pad, pad, pad, pad);
-        root.setBackgroundColor(BG);
+        root.setPadding(dp(20), dp(12), dp(20), dp(24));
+        frame.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
-        // Indirizzo di Volumio + "Cerca"
-        LinearLayout top = new LinearLayout(this);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        hostField = new EditText(this);
-        hostField.setSingleLine(true);
-        hostField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        hostField.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        hostField.setHint("Indirizzo di Volumio");
-        hostField.setHintTextColor(Color.rgb(110, 110, 115));
-        hostField.setTextColor(Color.WHITE);
-        hostField.setText(prefs.getString("host", ""));
-        hostField.setOnEditorActionListener((v, id, ev) -> { saveHost(); hideKeyboard(); refresh(); return true; });
-        top.addView(hostField, new LinearLayout.LayoutParams(0, -2, 1));
-        findButton = smallButton("Cerca");
-        top.addView(findButton, new LinearLayout.LayoutParams(-2, -2));
-        findButton.setOnClickListener(v -> { feedback(v); hideKeyboard(); discover(); });
-        root.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        // Barra in alto: nome + pallino di stato a sinistra, menu ⋮ a destra
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        statusDot = new View(this);
+        dot(Color.GRAY);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dotLp.rightMargin = dp(10);
+        bar.addView(statusDot, dotLp);
+        TextView appName = new TextView(this);
+        appName.setText("Volumio");
+        appName.setTextColor(Color.WHITE);
+        appName.setTextSize(20);
+        appName.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        appName.setLetterSpacing(0.04f);
+        bar.addView(appName, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView menu = new TextView(this);
+        menu.setText("⋮");
+        menu.setTextSize(26);
+        menu.setTextColor(Color.WHITE);
+        menu.setGravity(Gravity.CENTER);
+        menu.setOnClickListener(this::showMenu);
+        bar.addView(menu, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        root.addView(bar, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout.LayoutParams spacer = new LinearLayout.LayoutParams(-1, dp(28));
-        root.addView(new View(this), spacer);
+        // Copertina
+        coverView = new ImageView(this);
+        coverView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        GradientDrawable coverBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{Color.rgb(60, 50, 110), Color.rgb(30, 90, 120)});
+        coverBg.setCornerRadius(dp(22));
+        coverView.setBackground(coverBg);
+        coverView.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) { o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(22)); }
+        });
+        coverView.setClipToOutline(true);
+        coverView.setElevation(dp(16));
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(dp(230), dp(230));
+        coverLp.topMargin = dp(18);
+        root.addView(coverView, coverLp);
 
-        titleView = label(root, 22, Typeface.DEFAULT_BOLD, Color.WHITE);
-        artistView = label(root, 16, Typeface.DEFAULT, Color.rgb(200, 200, 205));
-        qualityView = label(root, 13, Typeface.MONOSPACE, ACCENT);
-        statusView = label(root, 13, Typeface.DEFAULT, Color.rgb(150, 150, 155));
-        titleView.setText("Telecomando Volumio");
-        artistView.setText(prefs.getString("host", "").isEmpty() ? "Premi \"Cerca\" per trovare Volumio" : "");
+        titleView = label(root, 21, Typeface.create("sans-serif-medium", Typeface.NORMAL), Color.WHITE, 20);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        artistView = label(root, 15, Typeface.DEFAULT, TEXT_DIM, 4);
+        artistView.setSingleLine(true);
+        artistView.setEllipsize(TextUtils.TruncateAt.END);
+        qualityView = label(root, 12, Typeface.MONOSPACE, ACCENT, 6);
+        statusView = label(root, 12, Typeface.DEFAULT, Color.argb(140, 255, 255, 255), 2);
+        titleView.setText("Telecomando");
 
-        LinearLayout row = buttonRow(root, 36);
-        bigButton(row, "⏮", "prev");
-        playButton = bigButton(row, "⏯", "toggle");
-        bigButton(row, "⏭", "next");
+        // Spazio elastico: i tasti stanno in basso, comodi per il pollice
+        root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
 
-        LinearLayout row2 = buttonRow(root, 16);
-        bigButton(row2, "🔉", "volume&volume=minus");
-        bigButton(row2, "⏹", "stop");
-        bigButton(row2, "🔊", "volume&volume=plus");
+        LinearLayout row = buttonRow(root, 8);
+        iconButton(row, IconButton.Icon.PREV, false, 84, "prev");
+        playButton = iconButton(row, IconButton.Icon.PLAY, true, 100, "toggle");
+        iconButton(row, IconButton.Icon.NEXT, false, 84, "next");
 
-        volumeView = label(root, 13, Typeface.DEFAULT, Color.rgb(150, 150, 155));
+        LinearLayout row2 = buttonRow(root, 18);
+        iconButton(row2, IconButton.Icon.VOL_DOWN, false, 72, "volume&volume=minus");
+        iconButton(row2, IconButton.Icon.STOP, false, 72, "stop");
+        iconButton(row2, IconButton.Icon.VOL_UP, false, 72, "volume&volume=plus");
 
-        vibraBox = check(root, "Vibrazione ai tocchi", prefs.getBoolean("vibra", true), "vibra", 28);
-        suonoBox = check(root, "Suono ai tocchi", prefs.getBoolean("suono", false), "suono", 4);
+        volumeView = label(root, 12, Typeface.DEFAULT, Color.argb(140, 255, 255, 255), 10);
 
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BG);
-        scroll.addView(root);
-        setContentView(scroll);
+        setContentView(frame);
 
-        if (prefs.getString("host", "").isEmpty()) discover();
+        if (host().isEmpty()) discover();
     }
 
     @Override
@@ -152,14 +189,22 @@ public class MainActivity extends Activity {
         if (tone != null) tone.release();
     }
 
-    private TextView label(LinearLayout parent, int size, Typeface tf, int color) {
+    private void dot(int color) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(color);
+        statusDot.setBackground(d);
+    }
+
+    private TextView label(LinearLayout parent, int size, Typeface tf, int color, int topMargin) {
         TextView t = new TextView(this);
         t.setTextSize(size);
         t.setTypeface(tf);
         t.setTextColor(color);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(4), 0, 0);
-        parent.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(topMargin);
+        parent.addView(t, lp);
         return t;
     }
 
@@ -173,32 +218,11 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private Button smallButton(String text) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextColor(Color.WHITE);
-        b.setAllCaps(false);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(20));
-        bg.setColor(CARD);
-        b.setBackground(bg);
-        b.setPadding(dp(18), 0, dp(18), 0);
-        return b;
-    }
-
-    private Button bigButton(LinearLayout row, String text, String cmd) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setTextSize(30);
-        b.setTextColor(Color.WHITE);
-        b.setAllCaps(false);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(CARD);
-        b.setBackground(bg);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(88), dp(88));
-        lp.leftMargin = dp(10);
-        lp.rightMargin = dp(10);
+    private IconButton iconButton(LinearLayout row, IconButton.Icon icon, boolean primary, int sizeDp, String cmd) {
+        IconButton b = new IconButton(this, icon, primary);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.leftMargin = dp(12);
+        lp.rightMargin = dp(12);
         row.addView(b, lp);
         b.setOnClickListener(v -> {
             feedback(v);
@@ -207,39 +231,79 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    private CheckBox check(LinearLayout parent, String text, boolean value, String key, int topMargin) {
-        CheckBox c = new CheckBox(this);
-        c.setText(text);
-        c.setTextColor(Color.rgb(220, 220, 225));
-        c.setChecked(value);
-        c.setOnCheckedChangeListener((v, on) -> prefs.edit().putBoolean(key, on).apply());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.topMargin = dp(topMargin);
-        parent.addView(c, lp);
-        return c;
-    }
-
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private void hideKeyboard() {
-        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) imm.hideSoftInputFromWindow(hostField.getWindowToken(), 0);
-        hostField.clearFocus();
+    // ---------------- Menu e impostazioni ----------------
+
+    private void showMenu(View anchor) {
+        feedback(anchor);
+        PopupMenu m = new PopupMenu(this, anchor);
+        m.getMenu().add(0, 1, 0, "Impostazioni");
+        m.getMenu().add(0, 2, 1, "Cerca Volumio");
+        m.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == 1) showSettings();
+            else discover();
+            return true;
+        });
+        m.show();
+    }
+
+    private void showSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(8), dp(22), 0);
+
+        TextView l = new TextView(this);
+        l.setText("Indirizzo IP del server Volumio");
+        box.addView(l);
+        EditText ip = new EditText(this);
+        ip.setSingleLine(true);
+        ip.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        ip.setHint("es. 192.168.0.141");
+        ip.setText(host());
+        box.addView(ip);
+
+        Button auto = new Button(this);
+        auto.setText("Cerca automaticamente");
+        auto.setAllCaps(false);
+        box.addView(auto);
+
+        CheckBox vibra = new CheckBox(this);
+        vibra.setText("Vibrazione ai tocchi");
+        vibra.setChecked(prefs.getBoolean("vibra", true));
+        box.addView(vibra);
+        CheckBox suono = new CheckBox(this);
+        suono.setText("Suono ai tocchi");
+        suono.setChecked(prefs.getBoolean("suono", false));
+        box.addView(suono);
+
+        AlertDialog d = new AlertDialog.Builder(this)
+                .setTitle("Impostazioni")
+                .setView(box)
+                .setPositiveButton("Salva", (dlg, w) -> {
+                    prefs.edit()
+                            .putString("host", ip.getText().toString().trim())
+                            .putBoolean("vibra", vibra.isChecked())
+                            .putBoolean("suono", suono.isChecked())
+                            .apply();
+                    lastArt = "";
+                    refresh();
+                })
+                .setNegativeButton("Annulla", null)
+                .create();
+        auto.setOnClickListener(v -> { d.dismiss(); discover(); });
+        d.show();
     }
 
     private String host() {
-        return hostField.getText().toString().trim();
-    }
-
-    private void saveHost() {
-        prefs.edit().putString("host", host()).apply();
+        return prefs.getString("host", "").trim();
     }
 
     /** Vibrazione breve e, se scelto, un bip a ogni tocco. */
     private void feedback(View v) {
-        if (vibraBox != null && vibraBox.isChecked()) {
+        if (prefs.getBoolean("vibra", true)) {
             boolean done = false;
             try {
                 Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
@@ -252,7 +316,7 @@ public class MainActivity extends Activity {
             if (!done) v.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY,
                     HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING);
         }
-        if (suonoBox != null && suonoBox.isChecked() && tone != null) {
+        if (prefs.getBoolean("suono", false) && tone != null) {
             try { tone.startTone(ToneGenerator.TONE_PROP_BEEP, 60); } catch (Exception ignored) { }
         }
     }
@@ -262,13 +326,12 @@ public class MainActivity extends Activity {
     private void discover() {
         if (searching) return;
         searching = true;
-        findButton.setEnabled(false);
         statusView.setText("Cerco Volumio sulla rete Wi-Fi...");
+        dot(Color.rgb(240, 190, 60));
         new Thread(() -> {
             String found = null;
-            if (isVolumio("volumio.local")) found = "volumio.local";
             String me = localIp();
-            if (found == null && me != null) {
+            if (me != null) {
                 String prefix = me.substring(0, me.lastIndexOf('.') + 1);
                 ExecutorService pool = Executors.newFixedThreadPool(48);
                 ExecutorCompletionService<String> ecs = new ExecutorCompletionService<>(pool);
@@ -283,16 +346,17 @@ public class MainActivity extends Activity {
                     pool.shutdownNow();
                 }
             }
+            if (found == null && isVolumio("volumio.local")) found = "volumio.local";
             final String ip = found;
             runOnUiThread(() -> {
                 searching = false;
-                findButton.setEnabled(true);
                 if (ip == null) {
-                    statusView.setText("Volumio non trovato: scrivi l'indirizzo a mano");
+                    statusView.setText("Volumio non trovato: inserisci l'IP in ⋮ > Impostazioni");
+                    dot(Color.rgb(230, 80, 80));
                 } else {
-                    hostField.setText(ip);
-                    saveHost();
-                    statusView.setText("Trovato Volumio: " + ip);
+                    prefs.edit().putString("host", ip).apply();
+                    statusView.setText("Volumio trovato");
+                    lastArt = "";
                     refresh();
                 }
             });
@@ -327,13 +391,12 @@ public class MainActivity extends Activity {
     private void send(String cmd) {
         String host = host();
         if (host.isEmpty()) {
-            statusView.setText("Prima premi \"Cerca\" o scrivi l'indirizzo di Volumio");
+            statusView.setText("Prima trova Volumio: ⋮ > Cerca Volumio");
             return;
         }
-        saveHost();
         new Thread(() -> {
             String r = get("http://" + host + "/api/v1/commands/?cmd=" + cmd, 2500, 4000);
-            if (r == null) runOnUiThread(() -> statusView.setText("Volumio non risponde"));
+            if (r == null) runOnUiThread(() -> { statusView.setText("Volumio non risponde"); dot(Color.rgb(230, 80, 80)); });
             handler.postDelayed(this::refresh, 600);
         }).start();
     }
@@ -347,21 +410,24 @@ public class MainActivity extends Activity {
             String r = get("http://" + host + "/api/v1/getState", 2500, 4000);
             runOnUiThread(() -> {
                 if (r == null) {
-                    statusView.setText("Volumio non risponde (" + host + ")");
+                    statusView.setText("Volumio non risponde");
+                    dot(Color.rgb(230, 80, 80));
                 } else {
                     try {
                         JSONObject j = new JSONObject(r);
                         String status = j.optString("status", "");
-                        String title = j.optString("title", "");
-                        titleView.setText(title.isEmpty() || "null".equals(title) ? "Nessun brano" : title);
-                        artistView.setText(join(" · ", j.optString("artist", ""), j.optString("album", "")));
-                        qualityView.setText(join(" ", j.optString("trackType", ""),
-                                j.optString("samplerate", ""), j.optString("bitdepth", "")));
+                        String title = clean(j.optString("title", ""));
+                        titleView.setText(title.isEmpty() ? "Nessun brano" : title);
+                        artistView.setText(join(" · ", clean(j.optString("artist", "")), clean(j.optString("album", ""))));
+                        qualityView.setText(join("  ", clean(j.optString("trackType", "")).toUpperCase(),
+                                clean(j.optString("samplerate", "")), clean(j.optString("bitdepth", ""))));
                         statusView.setText("play".equals(status) ? "In riproduzione"
                                 : "pause".equals(status) ? "In pausa" : "Fermo");
-                        playButton.setText("play".equals(status) ? "⏸" : "▶");
+                        dot("play".equals(status) ? ACCENT : Color.rgb(160, 160, 170));
+                        playButton.setIcon("play".equals(status) ? IconButton.Icon.PAUSE : IconButton.Icon.PLAY);
                         int vol = j.optInt("volume", -1);
-                        volumeView.setText(vol >= 0 ? "Volume " + vol + (j.optBoolean("mute") ? " (muto)" : "") : "");
+                        volumeView.setText(vol >= 0 ? "Volume " + vol + (j.optBoolean("mute") ? " · muto" : "") : "");
+                        loadArt(host, clean(j.optString("albumart", "")));
                     } catch (Exception e) {
                         statusView.setText("Risposta di Volumio non valida");
                     }
@@ -371,10 +437,39 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    /** Scarica la copertina solo quando cambia. */
+    private void loadArt(String host, String art) {
+        if (art.equals(lastArt)) return;
+        lastArt = art;
+        if (art.isEmpty()) { coverView.setImageDrawable(null); backdropView.animate().alpha(0f).start(); return; }
+        final String url = art.startsWith("http") ? art : "http://" + host + (art.startsWith("/") ? "" : "/") + art;
+        new Thread(() -> {
+            Bitmap b = null;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                c.setConnectTimeout(3000);
+                c.setReadTimeout(6000);
+                try (InputStream in = c.getInputStream()) { b = BitmapFactory.decodeStream(in); }
+                c.disconnect();
+            } catch (Exception ignored) { }
+            final Bitmap bmp = b;
+            runOnUiThread(() -> {
+                if (!art.equals(lastArt)) return;
+                coverView.setImageBitmap(bmp);
+                backdropView.setImageBitmap(bmp);
+                backdropView.animate().alpha(bmp != null ? 0.55f : 0f).setDuration(600).start();
+            });
+        }).start();
+    }
+
+    private static String clean(String s) {
+        return s == null || "null".equals(s) ? "" : s.trim();
+    }
+
     private static String join(String sep, String... parts) {
         StringBuilder b = new StringBuilder();
         for (String p : parts) {
-            if (p == null || p.isEmpty() || "null".equals(p)) continue;
+            if (p == null || p.isEmpty()) continue;
             if (b.length() > 0) b.append(sep);
             b.append(p);
         }
