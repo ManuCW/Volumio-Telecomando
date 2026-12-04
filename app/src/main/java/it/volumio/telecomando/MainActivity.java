@@ -339,12 +339,25 @@ public class MainActivity extends Activity {
         PopupMenu m = new PopupMenu(this, anchor);
         m.getMenu().add(0, 1, 0, "Impostazioni");
         m.getMenu().add(0, 2, 1, "Cerca Volumio");
+        m.getMenu().add(0, 3, 2, "Info");
         m.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == 1) showSettings();
+            else if (item.getItemId() == 3) showInfo();
             else discover();
             return true;
         });
         m.show();
+    }
+
+    /** Finestra Info con la versione dell'app. */
+    private void showInfo() {
+        String ver = "?";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
+        new AlertDialog.Builder(this)
+                .setTitle("Telecomando Volumio")
+                .setMessage("Versione " + ver)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private void showSettings() {
