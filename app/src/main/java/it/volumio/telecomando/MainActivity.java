@@ -68,9 +68,9 @@ public class MainActivity extends Activity {
     private String lastArt = "";
 
     // Volume: tocco breve = qualche passo; tenendo premuto accelera piano.
-    private static final int VOL_TAP = 3;          // passi per un tocco
-    private static final int VOL_FIRST_DELAY = 400; // ms prima che parta la ripetizione
-    private static final int VOL_REPEAT = 160;      // ms tra un passo e l'altro tenendo premuto
+    private static final int VOL_TAP = 2;          // passi per un tocco
+    private static final int VOL_FIRST_DELAY = 350; // ms prima che parta la ripetizione
+    private static final int VOL_REPEAT = 120;      // ms tra un passo e l'altro tenendo premuto
     private final Handler volHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService volExec = Executors.newSingleThreadExecutor();
     private volatile int volTarget = -1;  // volume che vogliamo
@@ -245,7 +245,7 @@ public class MainActivity extends Activity {
         return b;
     }
 
-    /** Tasto volume: tocco = +/-3, tenuto premuto = sale/scende con accelerazione dolce. */
+    /** Tasto volume: tocco = +/-2, tenuto premuto = sale/scende con accelerazione dolce. */
     private void volumeButton(LinearLayout row, IconButton.Icon icon, int dir) {
         IconButton b = new IconButton(this, icon, false);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(72));
@@ -287,7 +287,7 @@ public class MainActivity extends Activity {
                 // Primi 2 secondi: 1 passo alla volta. Dopo 2 s: più veloce. Dopo 4 s: ancora un po' di più.
                 int step = held < 2000 ? 1 : held < 4000 ? 2 : 3;
                 changeVolume(dir * step);
-                volHandler.postDelayed(this, held < 2000 ? VOL_REPEAT : 110);
+                volHandler.postDelayed(this, held < 2000 ? VOL_REPEAT : 85);
             }
         };
         volHandler.postDelayed(volRepeater, VOL_FIRST_DELAY);
