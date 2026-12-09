@@ -966,7 +966,7 @@ namespace VolumioTelecomando
                 var firstItem = Archive.VolumioItem(tracks[0], host);
                 var fu = Api.Str(firstItem, "uri");
                 if (fu.Contains(":" + BufferServer.Port + "/b/"))
-                    BufferServer.Prefill(fu, p => BeginInvoke(new Action(() => { info.Text = "Riempio il buffer..."; bufBar.Show_(p); })));
+                    BufferServer.Prefill(fu, (p, kbs) => BeginInvoke(new Action(() => { info.Text = "Scarico la prima traccia sul PC... (velocità da Internet Archive: " + kbs + " KB/s)"; bufBar.Show_(p, kbs); })));
                 if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", firstItem } }) == null)
                     return "Volumio non ha accettato il comando.";
                 var rest = new List<string> { fu };
@@ -1056,7 +1056,7 @@ namespace VolumioTelecomando
                     var vi = Archive.VolumioItem(it, host0);
                     var u = Api.Str(vi, "uri");
                     if (!queue && u.Contains(":" + BufferServer.Port + "/b/"))
-                        BufferServer.Prefill(u, p => BeginInvoke(new Action(() => { info.Text = "Riempio il buffer..."; bufBar.Show_(p); })));
+                        BufferServer.Prefill(u, (p, kbs) => BeginInvoke(new Action(() => { info.Text = "Scarico il brano sul PC... (velocità da Internet Archive: " + kbs + " KB/s)"; bufBar.Show_(p, kbs); })));
                     return queue
                         ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
                         : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } });
@@ -1347,26 +1347,27 @@ namespace VolumioTelecomando
             }) { IsBackground = true }.Start();
         }
 
-        // Scarica e aspetta il "pieno" del buffer; avanzamento 0..100 per la finestra
-        public static bool Prefill(string localUrl, Action<int> progress)
+        // Scarica TUTTO il brano prima di farlo suonare (cosi' Volumio non dipende piu' da Internet Archive).
+        // progress(percentuale, KB/s)
+        public static bool Prefill(string localUrl, Action<int, int> progress)
         {
             var k = localUrl.Substring(localUrl.LastIndexOf('/') + 1);
             var e = Get(k);
             if (e == null) return false;
             EnsureDownload(e);
-            var until = DateTime.Now.AddSeconds(60);
-            while (DateTime.Now < until)
+            var t0 = DateTime.Now;
+            long d0; lock (e.Lock) d0 = e.Done;
+            while (true)
             {
                 long total, done; bool fin, fail;
                 lock (e.Lock) { total = e.Total; done = e.Done; fin = e.Finished; fail = e.Failed; }
                 if (fail) return false;
-                // pieno: 4 MB o il 20% del file (il primo dei due), oppure file finito
-                long need = total > 0 ? Math.Min(4L * 1024 * 1024, total / 5) : 4L * 1024 * 1024;
-                progress?.Invoke(need > 0 ? (int)Math.Min(100, done * 100 / need) : 100);
-                if (fin || done >= need) return true;
-                Thread.Sleep(250);
+                double secs = Math.Max(0.5, (DateTime.Now - t0).TotalSeconds);
+                int kbs = (int)((done - d0) / 1024 / secs);
+                progress?.Invoke(fin ? 100 : total > 0 ? (int)(done * 100 / total) : 0, kbs);
+                if (fin) return true;
+                Thread.Sleep(300);
             }
-            return true;
         }
 
         // Scarica per intero (in ordine) i file indicati: le tracce successive saranno gia' pronte
@@ -1482,8 +1483,11 @@ namespace VolumioTelecomando
             Visible = false;
         }
 
-        public void Show_(int p)
+        int speed;
+
+        public void Show_(int p, int kbs = 0)
         {
+            speed = kbs;
             percent = Math.Max(0, Math.Min(100, p));
             if (!Visible) { Visible = true; anim.Start(); }
             Invalidate();
@@ -1508,7 +1512,7 @@ namespace VolumioTelecomando
                         g.FillPolygon(stripe, new[] { new PointF(x, Height), new PointF(x + 16, 0), new PointF(x + 34, 0), new PointF(x + 18, Height) });
                 g.ResetClip();
             }
-            TextRenderer.DrawText(g, "Buffer " + percent + "%", new Font("Segoe UI", 8.5f, FontStyle.Bold), ClientRectangle, Color.White,
+            TextRenderer.DrawText(g, "Buffer " + percent + "%" + (speed > 0 ? "  ·  " + speed + " KB/s" : ""), new Font("Segoe UI", 8.5f, FontStyle.Bold), ClientRectangle, Color.White,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
