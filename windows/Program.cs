@@ -851,11 +851,20 @@ namespace VolumioTelecomando
             var ctx = new ContextMenuStrip();
             ctx.Items.Add("Suona subito", null, (s, e) => Activate_(false));
             ctx.Items.Add("Metti in coda", null, (s, e) => Activate_(true));
+            ctx.Items.Add("Suona tutto l'album (Internet Archive)", null, (s, e) =>
+            {
+                if (list.SelectedItems.Count == 0) return;
+                var it = list.SelectedItems[0].Tag as Dictionary<string, object>;
+                if (it != null && it.ContainsKey("ia_album")) PlayIaAlbum(Api.Str(it, "ia_album"), true);
+                else if (history.Count > 0 && history.Peek().StartsWith("iaalb:")) PlayIaAlbum(history.Peek().Substring(6), true);
+            });
             list.ContextMenuStrip = ctx;
 
             Controls.AddRange(new Control[] { box, go, back, source, info, list });
             Shown += (s, e) => box.Focus();
         }
+
+        List<Dictionary<string, object>> iaAlbums = new List<Dictionary<string, object>>();
 
         void DoSearch()
         {
@@ -870,13 +879,37 @@ namespace VolumioTelecomando
             if (history.Count > 1) { history.Pop(); var prev = history.Pop(); Load_(prev); }
         }
 
-        // where: "search:testo" oppure "browse:uri"
+        // where: "search:testo", "browse:uri" oppure "iaalb:identificativo" (tracce di un album di Internet Archive)
         void Load_(string where)
         {
             history.Push(where);
             info.Text = "Cerco...";
             list.Items.Clear();
             var host = main.Host;
+            if (where.StartsWith("iaalb:"))
+            {
+                var id = where.Substring(6);
+                Task.Run(() => Archive.Tracks(id)).ContinueWith(t =>
+                {
+                    var lst = new Dictionary<string, object> { { "title", "Internet Archive · tracce dell'album (formato migliore)" }, { "items", new ArrayList(t.Result) } };
+                    lastLists = new List<Dictionary<string, object>> { lst };
+                    iaAlbums = new List<Dictionary<string, object>>();
+                    Fill(lastLists);
+                    if (t.Result.Count == 0) info.Text = "Questo album non ha file audio scaricabili.";
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+                return;
+            }
+            if (where.StartsWith("search:"))
+            {
+                // Internet Archive direttamente dal sito, in parallelo alla ricerca di Volumio
+                var q0 = where.Substring(7);
+                Task.Run(() => Archive.Search(q0)).ContinueWith(t =>
+                {
+                    iaAlbums = t.Result;
+                    if (history.Count > 0 && history.Peek() == where) Fill(lastLists);
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+            }
+            else iaAlbums = new List<Dictionary<string, object>>();
             Task.Run(() =>
             {
                 string url = where.StartsWith("search:")
@@ -896,13 +929,40 @@ namespace VolumioTelecomando
             }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
+        // Suona tutto un album di Internet Archive: la prima traccia subito, le altre in coda
+        void PlayIaAlbum(string id, bool replace)
+        {
+            var host = main.Host;
+            info.Text = "Preparo l'album...";
+            Task.Run(() =>
+            {
+                var tracks = Archive.Tracks(id);
+                if (tracks.Count == 0) return "Questo album non ha file audio scaricabili.";
+                if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", Archive.VolumioItem(tracks[0]) } }) == null)
+                    return "Volumio non ha accettato il comando.";
+                foreach (var t in tracks.Skip(replace ? 1 : 0)) Api.Post("http://" + host + "/api/v1/addToQueue", Archive.VolumioItem(t));
+                return tracks.Count + " tracce mandate a Volumio.";
+            }).ContinueWith(t => { info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        bool IsIaList(Dictionary<string, object> l)
+        {
+            var gt = Api.Str(l, "title");
+            return gt.IndexOf("Internet Archive", StringComparison.OrdinalIgnoreCase) >= 0 || gt.IndexOf("FLAC", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         void Fill(List<Dictionary<string, object>> lists)
         {
             list.BeginUpdate();
             list.Items.Clear();
             list.Groups.Clear();
             int count = 0;
-            foreach (var l in lists)
+            var all = new List<Dictionary<string, object>>();
+            bool direct = iaAlbums != null && iaAlbums.Count > 0;
+            if (direct && source.SelectedIndex != 1)
+                all.Add(new Dictionary<string, object> { { "title", "Internet Archive · album (prima i FLAC)" }, { "items", new ArrayList(iaAlbums) }, { "direct", true } });
+            foreach (var l in lists) if (!(direct && IsIaList(l) && !l.ContainsKey("direct"))) all.Add(l);
+            foreach (var l in all)
             {
                 var gt = Api.Str(l, "title");
                 bool isIa = gt.IndexOf("Internet Archive", StringComparison.OrdinalIgnoreCase) >= 0 || gt.IndexOf("FLAC", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -920,14 +980,14 @@ namespace VolumioTelecomando
                     if (!(o is Dictionary<string, object> it)) continue;
                     var type = Api.Str(it, "type");
                     var name = Api.Str(it, "title");
-                    if (type == "folder" || type.Contains("folder") || type == "playlist") name = "[cartella]  " + name;
+                    if (type == "folder" || type.Contains("folder") || type == "playlist" || it.ContainsKey("ia_album")) name = "[album]  " + name;
                     var row = new ListViewItem(new[] { name, Api.Str(it, "artist"), Api.Str(it, "service") }, g) { Tag = it };
                     list.Items.Add(row);
                     count++;
                 }
             }
             list.EndUpdate();
-            info.Text = count == 0 ? (source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive: attivalo nelle impostazioni di Monster Tube." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda, [cartella] = doppio clic per aprire";
+            info.Text = count == 0 ? (source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda o tutto l'album, [album] = doppio clic per aprire";
         }
 
         void Activate_(bool queue)
@@ -935,6 +995,27 @@ namespace VolumioTelecomando
             if (list.SelectedItems.Count == 0) return;
             var it = list.SelectedItems[0].Tag as Dictionary<string, object>;
             if (it == null) return;
+            var host0 = main.Host;
+            if (it.ContainsKey("ia_album"))
+            {
+                if (!queue) { Load_("iaalb:" + Api.Str(it, "ia_album")); return; }
+                PlayIaAlbum(Api.Str(it, "ia_album"), true);
+                return;
+            }
+            if (it.ContainsKey("ia_track"))
+            {
+                info.Text = queue ? "Metto in coda..." : "Faccio partire su Volumio...";
+                var vi = Archive.VolumioItem(it);
+                Task.Run(() => queue
+                    ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
+                    : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } }))
+                .ContinueWith(t =>
+                {
+                    info.Text = t.Result == null ? "Volumio non ha accettato il comando." : (queue ? "Aggiunto alla coda." : "In riproduzione su Volumio.");
+                    main.Refresh_();
+                }, TaskScheduler.FromCurrentSynchronizationContext());
+                return;
+            }
             var type = Api.Str(it, "type");
             var uri = Api.Str(it, "uri");
             bool isFolder = type == "folder" || type.Contains("folder") || type == "playlist" || type == "album" || type == "artist";
@@ -949,6 +1030,109 @@ namespace VolumioTelecomando
                 info.Text = t.Result == null ? "Volumio non ha accettato il comando." : (queue ? "Aggiunto alla coda." : "In riproduzione su Volumio.");
                 main.Refresh_();
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Internet Archive: ricerca diretta sul sito (non serve nessun plugin)
+    // ------------------------------------------------------------------
+    static class Archive
+    {
+        static string First(object v)
+        {
+            if (v is ArrayList a) return a.Count > 0 ? Convert.ToString(a[0]) : "";
+            return v == null ? "" : Convert.ToString(v);
+        }
+
+        static string SearchUrl(string q, bool onlyFlac, int rows)
+        {
+            var query = "(" + q + ") AND mediatype:(audio OR etree)";
+            if (onlyFlac) query += " AND format:(Flac OR \"24bit Flac\")";
+            return "https://archive.org/advancedsearch.php?q=" + Uri.EscapeDataString(query) +
+                   "&fl[]=identifier&fl[]=title&fl[]=creator&sort[]=downloads+desc&rows=" + rows + "&page=1&output=json";
+        }
+
+        // Album trovati: prima quelli con FLAC, poi gli altri
+        public static List<Dictionary<string, object>> Search(string q, int rows = 30)
+        {
+            var flac = Task.Run(() => Api.Get(SearchUrl(q, true, rows), 15000));
+            var all = Task.Run(() => Api.Get(SearchUrl(q, false, rows), 15000));
+            var outp = new List<Dictionary<string, object>>();
+            var seen = new HashSet<string>();
+            foreach (var pair in new[] { Tuple.Create(flac.Result, true), Tuple.Create(all.Result, false) })
+            {
+                var j = Api.Parse(pair.Item1);
+                if (j == null || !(j.ContainsKey("response") && j["response"] is Dictionary<string, object> r && r["docs"] is ArrayList docs)) continue;
+                foreach (var o in docs)
+                {
+                    if (!(o is Dictionary<string, object> d)) continue;
+                    var id = Api.Str(d, "identifier");
+                    if (id == "" || !seen.Add(id) || outp.Count >= rows) continue;
+                    outp.Add(new Dictionary<string, object> {
+                        { "ia_album", id },
+                        { "title", (pair.Item2 ? "[FLAC] " : "") + (First(d.ContainsKey("title") ? d["title"] : null) is string t && t != "" ? t : id) },
+                        { "artist", First(d.ContainsKey("creator") ? d["creator"] : null) },
+                        { "service", "Internet Archive" }
+                    });
+                }
+            }
+            return outp;
+        }
+
+        static int Rank(string format)
+        {
+            var f = (format ?? "").ToLowerInvariant();
+            if (f.Contains("flac")) return 4;
+            if (f.Contains("vbr mp3")) return 3;
+            if (f.Contains("mp3")) return 2;
+            if (f.Contains("ogg")) return 1;
+            return 0;
+        }
+
+        // Tracce di un album, nel formato migliore disponibile (FLAC, poi MP3)
+        public static List<Dictionary<string, object>> Tracks(string id)
+        {
+            var j = Api.Parse(Api.Get("https://archive.org/metadata/" + Uri.EscapeDataString(id), 20000));
+            var outp = new List<Dictionary<string, object>>();
+            if (j == null || !(j.ContainsKey("files") && j["files"] is ArrayList files)) return outp;
+            var md = j.ContainsKey("metadata") ? j["metadata"] as Dictionary<string, object> : null;
+            var album = md != null && md.ContainsKey("title") ? First(md["title"]) : id;
+            var creator = md != null && md.ContainsKey("creator") ? First(md["creator"]) : "Internet Archive";
+            var list = files.Cast<object>().OfType<Dictionary<string, object>>().Where(f => Rank(Api.Str(f, "format")) > 0).ToList();
+            if (list.Count == 0) return outp;
+            int best = list.Max(f => Rank(Api.Str(f, "format")));
+            foreach (var f in list.Where(f => Rank(Api.Str(f, "format")) == best)
+                                  .OrderBy(f => { int n; return int.TryParse(Api.Str(f, "track").Split('/')[0], out n) ? n : 9999; })
+                                  .ThenBy(f => Api.Str(f, "name")))
+            {
+                var name = Api.Str(f, "name");
+                var title = Api.Str(f, "title");
+                if (title == "") title = Path.GetFileNameWithoutExtension(name.Split('/').Last());
+                var url = "https://archive.org/download/" + Uri.EscapeDataString(id) + "/" + string.Join("/", name.Split('/').Select(Uri.EscapeDataString));
+                var fmt = best == 4 ? "FLAC" : best == 1 ? "OGG" : "MP3";
+                outp.Add(new Dictionary<string, object> {
+                    { "ia_track", url },
+                    { "title", title },
+                    { "artist", Api.Str(f, "creator") != "" ? Api.Str(f, "creator") : Api.Str(f, "artist") != "" ? Api.Str(f, "artist") : creator },
+                    { "album", album },
+                    { "albumart", "https://archive.org/services/img/" + id },
+                    { "service", "Internet Archive · " + fmt }
+                });
+            }
+            return outp;
+        }
+
+        // Elemento da mandare a Volumio: un flusso http che MPD suona direttamente
+        public static Dictionary<string, object> VolumioItem(Dictionary<string, object> t)
+        {
+            return new Dictionary<string, object> {
+                { "service", "webradio" },
+                { "type", "webradio" },
+                { "uri", Api.Str(t, "ia_track") },
+                { "title", Api.Str(t, "title") + " · " + Api.Str(t, "artist") },
+                { "name", Api.Str(t, "title") + " · " + Api.Str(t, "artist") },
+                { "albumart", Api.Str(t, "albumart") }
+            };
         }
     }
 
