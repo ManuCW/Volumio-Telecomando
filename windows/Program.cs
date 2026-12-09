@@ -825,7 +825,7 @@ namespace VolumioTelecomando
             back.Click += (s, e) => GoBack();
 
             source.DropDownStyle = ComboBoxStyle.DropDownList;
-            source.Items.AddRange(new object[] { "Tutte le fonti", "Solo YouTube", "Solo Internet Archive (prima i FLAC)" });
+            source.Items.AddRange(new object[] { "YouTube e Internet Archive", "Solo YouTube", "Solo Internet Archive (prima i FLAC)" });
             source.SelectedIndex = 0;
             source.SetBounds(12, 48, 300, 24);
             source.SelectedIndexChanged += (s, e) => Fill(lastLists);
@@ -961,7 +961,15 @@ namespace VolumioTelecomando
             bool direct = iaAlbums != null && iaAlbums.Count > 0;
             if (direct && source.SelectedIndex != 1)
                 all.Add(new Dictionary<string, object> { { "title", "Internet Archive · album (prima i FLAC)" }, { "items", new ArrayList(iaAlbums) }, { "direct", true } });
-            foreach (var l in lists) if (!(direct && IsIaList(l) && !l.ContainsKey("direct"))) all.Add(l);
+            // Dai risultati di Volumio teniamo solo YouTube (Monster Tube): niente Monster State,
+            // Monster Wave, libreria locale o altri plugin. Internet Archive lo cerca il programma da solo.
+            foreach (var l in lists)
+            {
+                if (l.ContainsKey("direct")) { all.Add(l); continue; }
+                var lt = Api.Str(l, "title");
+                bool fromTube = lt.StartsWith("Monster Tube", StringComparison.OrdinalIgnoreCase);
+                if (fromTube && !IsIaList(l)) all.Add(l);
+            }
             foreach (var l in all)
             {
                 var gt = Api.Str(l, "title");
