@@ -800,6 +800,7 @@ namespace VolumioTelecomando
         readonly ComboBox iaQuality = new ComboBox();
         readonly CheckBox useBuffer = new CheckBox();
         readonly BufferBar bufBar = new BufferBar();
+        int playGen;
         readonly Stack<string> history = new Stack<string>();
         List<Dictionary<string, object>> lastLists = new List<Dictionary<string, object>>();
 
@@ -957,6 +958,8 @@ namespace VolumioTelecomando
         // Suona tutto un album di Internet Archive: la prima traccia subito, le altre in coda
         void PlayIaAlbum(string id, bool replace)
         {
+            int gen = ++playGen;
+            bufBar.Hide_();
             var host = main.Host;
             info.Text = "Preparo l'album...";
             Task.Run(() =>
@@ -966,7 +969,10 @@ namespace VolumioTelecomando
                 var firstItem = Archive.VolumioItem(tracks[0], host);
                 var fu = Api.Str(firstItem, "uri");
                 if (fu.Contains(":" + BufferServer.Port + "/b/"))
-                    BufferServer.Prefill(fu, (p, kbs) => BeginInvoke(new Action(() => { info.Text = "Scarico la prima traccia sul PC... (velocità da Internet Archive: " + kbs + " KB/s)"; bufBar.Show_(p, kbs); })));
+                {
+                    var ok = BufferServer.Prefill(fu, (p, kbs) => BeginInvoke(new Action(() => { if (gen != playGen) return; info.Text = "Scarico la prima traccia sul PC... (velocità da Internet Archive: " + kbs + " KB/s)"; bufBar.Show_(p, kbs); })), () => gen != playGen);
+                    if (!ok || gen != playGen) return "ANNULLATO";
+                }
                 if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", firstItem } }) == null)
                     return "Volumio non ha accettato il comando.";
                 var rest = new List<string> { fu };
@@ -978,7 +984,7 @@ namespace VolumioTelecomando
                 }
                 BufferServer.WarmUp(rest);
                 return tracks.Count + " tracce mandate a Volumio.";
-            }).ContinueWith(t => { bufBar.Hide_(); info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
+            }).ContinueWith(t => { if (t.Result == "ANNULLATO") return; bufBar.Hide_(); info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         bool IsIaList(Dictionary<string, object> l)
@@ -1038,6 +1044,8 @@ namespace VolumioTelecomando
 
         void Activate_(bool queue)
         {
+            int gen = ++playGen;          // annulla eventuali download in corso
+            bufBar.Hide_();
             if (list.SelectedItems.Count == 0) return;
             var it = list.SelectedItems[0].Tag as Dictionary<string, object>;
             if (it == null) return;
@@ -1056,13 +1064,17 @@ namespace VolumioTelecomando
                     var vi = Archive.VolumioItem(it, host0);
                     var u = Api.Str(vi, "uri");
                     if (!queue && u.Contains(":" + BufferServer.Port + "/b/"))
-                        BufferServer.Prefill(u, (p, kbs) => BeginInvoke(new Action(() => { info.Text = "Scarico il brano sul PC... (velocità da Internet Archive: " + kbs + " KB/s)"; bufBar.Show_(p, kbs); })));
+                    {
+                        var ok = BufferServer.Prefill(u, (p, kbs) => BeginInvoke(new Action(() => { if (gen != playGen) return; info.Text = "Scarico il brano sul PC... (velocità da Internet Archive: " + kbs + " KB/s)"; bufBar.Show_(p, kbs); })), () => gen != playGen);
+                        if (!ok || gen != playGen) return "ANNULLATO";
+                    }
                     return queue
                         ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
                         : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } });
                 })
                 .ContinueWith(t =>
                 {
+                    if (t.Result == "ANNULLATO") return;
                     bufBar.Hide_();
                     info.Text = t.Result == null ? "Volumio non ha accettato il comando." : (queue ? "Aggiunto alla coda." : "In riproduzione su Volumio.");
                     main.Refresh_();
@@ -1074,7 +1086,7 @@ namespace VolumioTelecomando
             bool isFolder = type == "folder" || type.Contains("folder") || type == "playlist" || type == "album" || type == "artist";
             if (isFolder && !queue) { Load_("browse:" + uri); return; }
             var host = main.Host;
-            info.Text = queue ? "Metto in coda..." : "Faccio partire su Volumio...";
+            info.Text = queue ? "Metto in coda..." : "Faccio partire su Volumio (subito, senza buffer)...";
             Task.Run(() => queue
                 ? Api.Post("http://" + host + "/api/v1/addToQueue", new Dictionary<string, object> { { "uri", uri }, { "service", Api.Str(it, "service") }, { "title", Api.Str(it, "title") } })
                 : Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", it } }))
@@ -1349,7 +1361,7 @@ namespace VolumioTelecomando
 
         // Scarica TUTTO il brano prima di farlo suonare (cosi' Volumio non dipende piu' da Internet Archive).
         // progress(percentuale, KB/s)
-        public static bool Prefill(string localUrl, Action<int, int> progress)
+        public static bool Prefill(string localUrl, Action<int, int> progress, Func<bool> cancelled = null)
         {
             var k = localUrl.Substring(localUrl.LastIndexOf('/') + 1);
             var e = Get(k);
@@ -1362,6 +1374,7 @@ namespace VolumioTelecomando
                 long total, done; bool fin, fail;
                 lock (e.Lock) { total = e.Total; done = e.Done; fin = e.Finished; fail = e.Failed; }
                 if (fail) return false;
+                if (cancelled != null && cancelled()) return false;
                 double secs = Math.Max(0.5, (DateTime.Now - t0).TotalSeconds);
                 int kbs = (int)((done - d0) / 1024 / secs);
                 progress?.Invoke(fin ? 100 : total > 0 ? (int)(done * 100 / total) : 0, kbs);
