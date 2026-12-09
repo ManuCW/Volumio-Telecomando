@@ -799,6 +799,7 @@ namespace VolumioTelecomando
         readonly ComboBox source = new ComboBox();
         readonly ComboBox iaQuality = new ComboBox();
         readonly CheckBox useBuffer = new CheckBox();
+        readonly BufferBar bufBar = new BufferBar();
         readonly Stack<string> history = new Stack<string>();
         List<Dictionary<string, object>> lastLists = new List<Dictionary<string, object>>();
 
@@ -849,10 +850,12 @@ namespace VolumioTelecomando
             useBuffer.CheckedChanged += (s, e) => IaPrefs.UseBuffer = useBuffer.Checked;
 
             info.SetBounds(12, 100, 596, 22);
+            bufBar.SetBounds(12, 124, 596, 18);
+            bufBar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             info.ForeColor = MainForm.DIM;
             info.Text = "Scrivi un artista o un brano e premi Invio. Doppio clic = suona subito, tasto destro = metti in coda.";
 
-            list.SetBounds(12, 126, 596, 422);
+            list.SetBounds(12, 146, 596, 402);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             list.View = View.Details;
             list.FullRowSelect = true;
@@ -878,7 +881,7 @@ namespace VolumioTelecomando
             });
             list.ContextMenuStrip = ctx;
 
-            Controls.AddRange(new Control[] { box, go, back, source, iaQuality, useBuffer, info, list });
+            Controls.AddRange(new Control[] { box, go, back, source, iaQuality, useBuffer, info, bufBar, list });
             Shown += (s, e) => box.Focus();
         }
 
@@ -910,7 +913,7 @@ namespace VolumioTelecomando
                 var id = where.Substring(6);
                 Task.Run(() => Archive.Tracks(id, IaPrefs.PreferMp3)).ContinueWith(t =>
                 {
-                    var lst = new Dictionary<string, object> { { "title", "Internet Archive · tracce dell'album (formato migliore)" }, { "items", new ArrayList(t.Result) } };
+                    var lst = new Dictionary<string, object> { { "title", "Internet Archive · tracce dell'album (" + (IaPrefs.PreferMp3 ? "MP3" : "formato migliore, prima FLAC") + ")" }, { "items", new ArrayList(t.Result) }, { "direct", true } };
                     lastLists = new List<Dictionary<string, object>> { lst };
                     iaAlbums = new List<Dictionary<string, object>>();
                     Fill(lastLists);
@@ -963,7 +966,7 @@ namespace VolumioTelecomando
                 var firstItem = Archive.VolumioItem(tracks[0], host);
                 var fu = Api.Str(firstItem, "uri");
                 if (fu.Contains(":" + BufferServer.Port + "/b/"))
-                    BufferServer.Prefill(fu, p => BeginInvoke(new Action(() => info.Text = "Riempio il buffer... " + p + "%")));
+                    BufferServer.Prefill(fu, p => BeginInvoke(new Action(() => { info.Text = "Riempio il buffer..."; bufBar.Show_(p); })));
                 if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", firstItem } }) == null)
                     return "Volumio non ha accettato il comando.";
                 var rest = new List<string> { fu };
@@ -975,7 +978,7 @@ namespace VolumioTelecomando
                 }
                 BufferServer.WarmUp(rest);
                 return tracks.Count + " tracce mandate a Volumio.";
-            }).ContinueWith(t => { info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
+            }).ContinueWith(t => { bufBar.Hide_(); info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
         }
 
         bool IsIaList(Dictionary<string, object> l)
@@ -1053,13 +1056,14 @@ namespace VolumioTelecomando
                     var vi = Archive.VolumioItem(it, host0);
                     var u = Api.Str(vi, "uri");
                     if (!queue && u.Contains(":" + BufferServer.Port + "/b/"))
-                        BufferServer.Prefill(u, p => BeginInvoke(new Action(() => info.Text = "Riempio il buffer... " + p + "%")));
+                        BufferServer.Prefill(u, p => BeginInvoke(new Action(() => { info.Text = "Riempio il buffer..."; bufBar.Show_(p); })));
                     return queue
                         ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
                         : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } });
                 })
                 .ContinueWith(t =>
                 {
+                    bufBar.Hide_();
                     info.Text = t.Result == null ? "Volumio non ha accettato il comando." : (queue ? "Aggiunto alla coda." : "In riproduzione su Volumio.");
                     main.Refresh_();
                 }, TaskScheduler.FromCurrentSynchronizationContext());
@@ -1461,6 +1465,51 @@ namespace VolumioTelecomando
                 }
             }
             catch { return null; }
+        }
+    }
+
+    // Barra animata che si riempie mentre il PC carica il buffer
+    class BufferBar : Control
+    {
+        int percent;
+        float phase;
+        readonly System.Windows.Forms.Timer anim = new System.Windows.Forms.Timer { Interval = 40 };
+
+        public BufferBar()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            anim.Tick += (s, e) => { phase = (phase + 2.5f) % 40f; Invalidate(); };
+            Visible = false;
+        }
+
+        public void Show_(int p)
+        {
+            percent = Math.Max(0, Math.Min(100, p));
+            if (!Visible) { Visible = true; anim.Start(); }
+            Invalidate();
+        }
+
+        public void Hide_() { anim.Stop(); Visible = false; }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(MainForm.CARD);
+            int w = (int)(Width * percent / 100f);
+            if (w > 0)
+            {
+                var r = new Rectangle(0, 0, w, Height);
+                using (var b = new LinearGradientBrush(r.Width > 0 ? r : new Rectangle(0, 0, 1, Height), Color.FromArgb(40, 170, 100), MainForm.ACCENT, 0f)) g.FillRectangle(b, r);
+                // strisce che scorrono: il buffer si sta riempiendo
+                g.SetClip(r);
+                using (var stripe = new SolidBrush(Color.FromArgb(55, 255, 255, 255)))
+                    for (float x = -40 + phase; x < w + 40; x += 40)
+                        g.FillPolygon(stripe, new[] { new PointF(x, Height), new PointF(x + 16, 0), new PointF(x + 34, 0), new PointF(x + 18, Height) });
+                g.ResetClip();
+            }
+            TextRenderer.DrawText(g, "Buffer " + percent + "%", new Font("Segoe UI", 8.5f, FontStyle.Bold), ClientRectangle, Color.White,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
         }
     }
 
