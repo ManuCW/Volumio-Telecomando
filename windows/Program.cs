@@ -1020,8 +1020,9 @@ namespace VolumioTelecomando
                 var gt = Api.Str(l, "title");
                 bool isIa = gt.IndexOf("Internet Archive", StringComparison.OrdinalIgnoreCase) >= 0 || gt.IndexOf("FLAC", StringComparison.OrdinalIgnoreCase) >= 0;
                 bool isYt = !isIa && (gt.IndexOf("Monster Tube", StringComparison.OrdinalIgnoreCase) >= 0 || gt.IndexOf("YouTube", StringComparison.OrdinalIgnoreCase) >= 0);
-                if (source.SelectedIndex == 1 && !isYt) continue;
-                if (source.SelectedIndex == 2 && !isIa) continue;
+                // il filtro delle fonti vale solo per i risultati della ricerca, non dentro un album
+                if (isSearch && source.SelectedIndex == 1 && !isYt) continue;
+                if (isSearch && source.SelectedIndex == 2 && !isIa) continue;
                 var g = new ListViewGroup(gt == "" ? "Risultati" : gt);
                 list.Groups.Add(g);
                 if (!(l.ContainsKey("items") && l["items"] is ArrayList items0)) continue;
