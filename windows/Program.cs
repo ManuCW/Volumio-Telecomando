@@ -1394,34 +1394,18 @@ namespace VolumioTelecomando
                     bool head = parts.Length > 0 && parts[0] == "HEAD";
                     var path = parts.Length > 1 ? parts[1] : "";
                     var e = path.StartsWith("/b/") ? Get(path.Substring(3)) : null;
-                    if (e == null) { Write(ns, "HTTP/1.1 404 Not Found
-Content-Length: 0
-Connection: close
-
-"); return; }
+                    if (e == null) { Write(ns, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
                     EnsureDownload(e);
                     // aspetta di conoscere la lunghezza totale
                     lock (e.Lock) while (e.Total < 0 && !e.Failed && !e.Finished) Monitor.Wait(e.Lock, 500);
                     long total; lock (e.Lock) total = e.Total;
-                    if (total <= 0) { Write(ns, "HTTP/1.1 502 Bad Gateway
-Content-Length: 0
-Connection: close
-
-"); return; }
+                    if (total <= 0) { Write(ns, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); return; }
                     if (to < 0 || to >= total) to = total - 1;
                     bool partial = from > 0 || to < total - 1;
-                    var hdr = (partial ? "HTTP/1.1 206 Partial Content
-" : "HTTP/1.1 200 OK
-") +
-                              "Content-Type: " + e.Mime + "
-Accept-Ranges: bytes
-Content-Length: " + (to - from + 1) + "
-" +
-                              (partial ? "Content-Range: bytes " + from + "-" + to + "/" + total + "
-" : "") +
-                              "Connection: close
-
-";
+                    var hdr = (partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n") +
+                              "Content-Type: " + e.Mime + "\r\nAccept-Ranges: bytes\r\nContent-Length: " + (to - from + 1) + "\r\n" +
+                              (partial ? "Content-Range: bytes " + from + "-" + to + "/" + total + "\r\n" : "") +
+                              "Connection: close\r\n\r\n";
                     Write(ns, hdr);
                     if (head) return;
                     using (var fs = new FileStream(e.File_, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
