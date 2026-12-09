@@ -1331,6 +1331,9 @@ namespace VolumioTelecomando
 
         static Entry Get(string k) { lock (entries) { Entry e; return entries.TryGetValue(k, out e) ? e : null; } }
 
+        const int Chunk = 1024 * 1024;   // pezzi da 1 MB
+        const int Workers = 6;           // collegamenti in parallelo
+
         static void EnsureDownload(Entry e)
         {
             lock (e.Lock) { if (e.Started) return; e.Started = true; }
@@ -1338,28 +1341,108 @@ namespace VolumioTelecomando
             {
                 try
                 {
-                    var rq = (HttpWebRequest)WebRequest.Create(e.Url);
-                    rq.UserAgent = "VolumioTelecomando-Windows";
-                    rq.Timeout = 30000;
-                    rq.ReadWriteTimeout = 60000;
-                    using (var rs = rq.GetResponse())
-                    using (var src = rs.GetResponseStream())
-                    using (var dst = new FileStream(e.File_, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                    // 1) dimensione del file e indirizzo finale (dopo i reindirizzamenti di archive.org)
+                    string finalUrl = e.Url; long total = -1; bool ranges = false;
+                    try
                     {
-                        lock (e.Lock) e.Total = rs.ContentLength;
-                        var buf = new byte[65536];
-                        int n;
-                        while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                        var hq = (HttpWebRequest)WebRequest.Create(e.Url);
+                        hq.Method = "HEAD"; hq.UserAgent = "VolumioTelecomando-Windows"; hq.Timeout = 20000;
+                        using (var hr = (HttpWebResponse)hq.GetResponse())
                         {
-                            dst.Write(buf, 0, n);
-                            dst.Flush();
-                            lock (e.Lock) { e.Done += n; Monitor.PulseAll(e.Lock); }
+                            finalUrl = hr.ResponseUri.ToString();
+                            total = hr.ContentLength;
+                            ranges = (hr.Headers["Accept-Ranges"] ?? "").IndexOf("bytes", StringComparison.OrdinalIgnoreCase) >= 0;
                         }
                     }
-                    lock (e.Lock) { e.Finished = true; if (e.Total < 0) e.Total = e.Done; Monitor.PulseAll(e.Lock); }
+                    catch { }
+
+                    if (total > 0 && ranges && total > Chunk) ParallelDownload(e, finalUrl, total);
+                    else SingleDownload(e, finalUrl);
                 }
                 catch { lock (e.Lock) { e.Failed = true; Monitor.PulseAll(e.Lock); } }
             }) { IsBackground = true }.Start();
+        }
+
+        static void SingleDownload(Entry e, string url)
+        {
+            var rq = (HttpWebRequest)WebRequest.Create(url);
+            rq.UserAgent = "VolumioTelecomando-Windows";
+            rq.Timeout = 30000;
+            rq.ReadWriteTimeout = 60000;
+            using (var rs = rq.GetResponse())
+            using (var src = rs.GetResponseStream())
+            using (var dst = new FileStream(e.File_, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+            {
+                lock (e.Lock) e.Total = rs.ContentLength;
+                var buf = new byte[65536];
+                int n;
+                while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                {
+                    dst.Write(buf, 0, n);
+                    dst.Flush();
+                    lock (e.Lock) { e.Done += n; Monitor.PulseAll(e.Lock); }
+                }
+            }
+            lock (e.Lock) { e.Finished = true; if (e.Total < 0) e.Total = e.Done; Monitor.PulseAll(e.Lock); }
+        }
+
+        // Scarica a pezzi con piu' collegamenti insieme; "Done" e' la parte iniziale gia' completa,
+        // cosi' Volumio puo' cominciare a leggere mentre il resto arriva.
+        static void ParallelDownload(Entry e, string url, long total)
+        {
+            int count = (int)((total + Chunk - 1) / Chunk);
+            var doneChunk = new bool[count];
+            int next = 0;
+            using (var pre = new FileStream(e.File_, FileMode.Create, FileAccess.Write, FileShare.ReadWrite)) pre.SetLength(total);
+            lock (e.Lock) e.Total = total;
+            bool failed = false;
+
+            ThreadStart worker = () =>
+            {
+                while (true)
+                {
+                    int i = Interlocked.Increment(ref next) - 1;
+                    if (i >= count || failed) return;
+                    long from = (long)i * Chunk, to = Math.Min(total, from + Chunk) - 1;
+                    bool ok = false;
+                    for (int attempt = 0; attempt < 4 && !ok; attempt++)
+                    {
+                        try
+                        {
+                            var rq = (HttpWebRequest)WebRequest.Create(url);
+                            rq.UserAgent = "VolumioTelecomando-Windows";
+                            rq.Timeout = 30000; rq.ReadWriteTimeout = 60000;
+                            rq.AddRange(from, to);
+                            using (var rs = rq.GetResponse())
+                            using (var src = rs.GetResponseStream())
+                            using (var dst = new FileStream(e.File_, FileMode.Open, FileAccess.Write, FileShare.ReadWrite))
+                            {
+                                dst.Position = from;
+                                var buf = new byte[65536];
+                                long got = 0; int n;
+                                while ((n = src.Read(buf, 0, buf.Length)) > 0) { dst.Write(buf, 0, n); got += n; }
+                                dst.Flush();
+                                ok = got == to - from + 1;
+                            }
+                        }
+                        catch { Thread.Sleep(500); }
+                    }
+                    if (!ok) { failed = true; lock (e.Lock) { e.Failed = true; Monitor.PulseAll(e.Lock); } return; }
+                    lock (e.Lock)
+                    {
+                        doneChunk[i] = true;
+                        // avanza la parte iniziale completa
+                        int k = (int)(e.Done / Chunk);
+                        while (k < count && doneChunk[k]) k++;
+                        e.Done = Math.Min(total, (long)k * Chunk);
+                        if (k >= count) e.Finished = true;
+                        Monitor.PulseAll(e.Lock);
+                    }
+                }
+            };
+            var threads = Enumerable.Range(0, Workers).Select(_ => new Thread(worker) { IsBackground = true }).ToList();
+            threads.ForEach(t => t.Start());
+            threads.ForEach(t => t.Join());
         }
 
         // Scarica TUTTO il brano prima di farlo suonare (cosi' Volumio non dipende piu' da Internet Archive).
