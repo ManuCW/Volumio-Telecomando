@@ -161,11 +161,99 @@ namespace VolumioTelecomando
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.Clear(Parent != null ? Parent.BackColor : Color.Black);
             int pad = down ? 4 : 1;
             var r = new Rectangle(pad, pad, Width - 2 * pad - 1, Height - 2 * pad - 1);
-            using (var b = new SolidBrush(hover ? FillHover : Fill)) g.FillEllipse(b, r);
+            using (var b = new SolidBrush(Color.FromArgb(hover ? 235 : 205, hover ? FillHover : Fill))) g.FillEllipse(b, r);
             TextRenderer.DrawText(g, Text, Font, r, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Cursore del volume, trasparente sopra lo sfondo
+    // ------------------------------------------------------------------
+    class VolumeSlider : Control
+    {
+        int value;
+        bool drag;
+        public event Action<int> UserChanged;
+
+        public VolumeSlider()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+            Cursor = Cursors.Hand;
+        }
+
+        public int Value { get { return value; } set { this.value = Math.Max(0, Math.Min(100, value)); Invalidate(); } }
+
+        int FromX(int x) { int pad = Height / 2; return (int)Math.Round((x - pad) * 100.0 / Math.Max(1, Width - 2 * pad)); }
+
+        protected override void OnMouseDown(MouseEventArgs e) { drag = true; Pick(e.X); base.OnMouseDown(e); }
+        protected override void OnMouseMove(MouseEventArgs e) { if (drag) Pick(e.X); base.OnMouseMove(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { drag = false; base.OnMouseUp(e); }
+        protected override void OnMouseWheel(MouseEventArgs e) { Value = value + (e.Delta > 0 ? 2 : -2); UserChanged?.Invoke(value); base.OnMouseWheel(e); }
+
+        void Pick(int x) { int v = Math.Max(0, Math.Min(100, FromX(x))); if (v != value) { Value = v; UserChanged?.Invoke(v); } }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int pad = Height / 2, cy = Height / 2, w = Width - 2 * pad;
+            float x = pad + w * value / 100f;
+            using (var track = new Pen(Color.FromArgb(120, 255, 255, 255), 6) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLine(track, pad, cy, pad + w, cy);
+            using (var fill = new Pen(MainForm.ACCENT, 6) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                g.DrawLine(fill, pad, cy, x, cy);
+            int k = Height / 2 - 3;
+            using (var b = new SolidBrush(Color.White)) g.FillEllipse(b, x - k, cy - k, 2 * k, 2 * k);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Sfondo: copertina molto sfocata e scurita (come su Android)
+    // ------------------------------------------------------------------
+    static class Backdrop
+    {
+        public static Bitmap Default(Size size)
+        {
+            var bmp = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height));
+            using (var g = Graphics.FromImage(bmp))
+            using (var br = new LinearGradientBrush(new Rectangle(Point.Empty, bmp.Size), Color.FromArgb(58, 34, 96), Color.FromArgb(16, 40, 70), 60f))
+                g.FillRectangle(br, 0, 0, bmp.Width, bmp.Height);
+            return bmp;
+        }
+
+        public static Bitmap Blur(Image src, Size size)
+        {
+            if (src == null) return Default(size);
+            // Rimpicciolisce tantissimo e poi riallarga: una sfocatura forte e morbida
+            var tiny = new Bitmap(18, 18);
+            using (var g = Graphics.FromImage(tiny))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, new Rectangle(0, 0, 18, 18));
+            }
+            var mid = new Bitmap(72, 72);
+            using (var g = Graphics.FromImage(mid))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+                g.DrawImage(tiny, new Rectangle(-6, -6, 84, 84));
+            }
+            var bmp = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height));
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                // riempie tutta la finestra tagliando i bordi (come "zoom" su Android)
+                int side = Math.Max(bmp.Width, bmp.Height) + 80;
+                g.DrawImage(mid, new Rectangle((bmp.Width - side) / 2, (bmp.Height - side) / 2, side, side));
+                using (var dark = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillRectangle(dark, 0, 0, bmp.Width, bmp.Height);
+                using (var fade = new LinearGradientBrush(new Rectangle(0, 0, bmp.Width, bmp.Height), Color.FromArgb(10, 0, 0, 0), Color.FromArgb(150, 0, 0, 0), 90f))
+                    g.FillRectangle(fade, 0, 0, bmp.Width, bmp.Height);
+            }
+            tiny.Dispose(); mid.Dispose();
+            return bmp;
         }
     }
 
@@ -177,17 +265,17 @@ namespace VolumioTelecomando
         public static readonly Color BG = Color.FromArgb(18, 16, 28);
         public static readonly Color CARD = Color.FromArgb(30, 27, 46);
         public static readonly Color ACCENT = Color.FromArgb(48, 200, 120);
-        public static readonly Color DIM = Color.FromArgb(160, 160, 175);
+        public static readonly Color DIM = Color.FromArgb(215, 215, 225);
 
         readonly PictureBox cover = new PictureBox();
         readonly Label title = new Label(), artist = new Label(), quality = new Label(), status = new Label(), volLabel = new Label();
-        readonly TrackBar volBar = new TrackBar();
+        readonly VolumeSlider volBar = new VolumeSlider();
         RoundButton playBtn, muteBtn;
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 2500 };
         internal readonly VolumeController vol;
         MiniForm mini;
         string lastArt = "";
-        bool searching, updatingBar;
+        bool searching;
         public string LastStatus = "";
         public bool Muted;
 
@@ -205,6 +293,9 @@ namespace VolumioTelecomando
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(420, 690);
             KeyPreview = true;
+            DoubleBuffered = true;
+            BackgroundImageLayout = ImageLayout.None;
+            BackgroundImage = Backdrop.Default(ClientSize);
             vol = new VolumeController(this);
 
             // Menu in alto
@@ -223,7 +314,7 @@ namespace VolumioTelecomando
             int y = 40;
             cover.SetBounds(110, y, 200, 200);
             cover.SizeMode = PictureBoxSizeMode.Zoom;
-            cover.BackColor = CARD;
+            cover.BackColor = Color.Transparent;
             Controls.Add(cover);
             y += 212;
 
@@ -255,19 +346,18 @@ namespace VolumioTelecomando
             y += 62;
 
             // Barra del volume
-            volBar.SetBounds(40, y, 280, 40);
-            volBar.Minimum = 0; volBar.Maximum = 100; volBar.TickFrequency = 10; volBar.SmallChange = 2; volBar.LargeChange = 10;
-            volBar.BackColor = BG;
-            volBar.Scroll += (s, e) => { if (!updatingBar) vol.SetAbsolute(volBar.Value); };
+            volBar.SetBounds(40, y + 6, 280, 28);
+            volBar.UserChanged += v => vol.SetAbsolute(v);
             Controls.Add(volBar);
             volLabel.SetBounds(325, y + 6, 70, 24);
             volLabel.ForeColor = Color.White;
+            volLabel.BackColor = Color.Transparent;
             volLabel.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
             Controls.Add(volLabel);
             y += 46;
 
             // Ricerca
-            var search = new Button { Text = "🔍  Cerca musica (anche YouTube)", FlatStyle = FlatStyle.Flat, BackColor = CARD, ForeColor = Color.White, Cursor = Cursors.Hand };
+            var search = new Button { Text = "🔍  Cerca musica (YouTube, Internet Archive...)", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(44, 40, 62), ForeColor = Color.White, Cursor = Cursors.Hand };
             search.FlatAppearance.BorderSize = 0;
             search.SetBounds(40, y, 340, 38);
             search.Click += (s, e) => new SearchForm(this).Show(this);
@@ -287,6 +377,7 @@ namespace VolumioTelecomando
             l.TextAlign = ContentAlignment.MiddleCenter;
             l.Font = new Font("Segoe UI", size, st);
             l.ForeColor = c;
+            l.BackColor = Color.Transparent;
             l.AutoEllipsis = true;
             Controls.Add(l);
         }
@@ -404,6 +495,7 @@ namespace VolumioTelecomando
             var v = Assembly.GetExecutingAssembly().GetName().Version;
             MessageBox.Show(this,
                 "Telecomando Volumio per Windows\nVersione " + v.Major + "." + v.Minor +
+                "\n\nAutore: ManuCW (GitHub)\nhttps://github.com/ManuCW/Volumio-Telecomando" +
                 "\n\nVolumio: " + Host +
                 "\n\nTasti: Spazio = play/pausa, ← → = brano, ↑ ↓ = volume, M = muto.\nFunzionano anche i tasti multimediali della tastiera.",
                 "Info");
@@ -456,20 +548,34 @@ namespace VolumioTelecomando
         public void ShowVolume(int v, bool fromVolumio)
         {
             if (fromVolumio) vol.Known = v;
-            updatingBar = true;
-            volBar.Value = Math.Max(0, Math.Min(100, v));
-            updatingBar = false;
+            volBar.Value = v;
             volLabel.Text = v + "%";
             if (mini != null && !mini.IsDisposed) mini.ShowVolume(v);
         }
+
+        void SetBackdrop(Bitmap bmp)
+        {
+            var old = BackgroundImage;
+            BackgroundImage = bmp ?? Backdrop.Default(ClientSize);
+            old?.Dispose();
+            if (mini != null && !mini.IsDisposed) mini.SetBackdrop(cover.Image);
+            Invalidate(true);
+        }
+
+        public Image CurrentCover => cover.Image;
 
         void LoadArt(string host, string art)
         {
             if (art == lastArt) return;
             lastArt = art;
-            if (art == "") { cover.Image = null; return; }
+            if (art == "") { cover.Image = null; SetBackdrop(null); return; }
             var url = art.StartsWith("http") ? art : "http://" + host + (art.StartsWith("/") ? "" : "/") + art;
-            Task.Run(() => Api.GetImage(url)).ContinueWith(t => { if (t.Result != null) cover.Image = t.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
+            var size = ClientSize;
+            Task.Run(() => { var img = Api.GetImage(url); return Tuple.Create(img, Backdrop.Blur(img, size)); }).ContinueWith(t =>
+            {
+                cover.Image = t.Result.Item1;
+                SetBackdrop(t.Result.Item2);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
         }
     }
 
@@ -560,9 +666,8 @@ namespace VolumioTelecomando
     {
         readonly MainForm main;
         readonly Label song = new Label(), volLabel = new Label();
-        readonly TrackBar bar = new TrackBar();
+        readonly VolumeSlider bar = new VolumeSlider();
         readonly RoundButton play, mute;
-        bool updating;
 
         public MiniForm(MainForm m)
         {
@@ -574,6 +679,8 @@ namespace VolumioTelecomando
             BackColor = MainForm.BG;
             ForeColor = Color.White;
             ClientSize = new Size(300, 150);
+            DoubleBuffered = true;
+            BackgroundImageLayout = ImageLayout.None;
             StartPosition = FormStartPosition.Manual;
             var wa = Screen.PrimaryScreen.WorkingArea;
             Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);
@@ -581,6 +688,7 @@ namespace VolumioTelecomando
             song.SetBounds(10, 6, 280, 22);
             song.AutoEllipsis = true;
             song.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            song.BackColor = Color.Transparent;
             Controls.Add(song);
 
             var prev = new RoundButton("⏮", 40, 12f);
@@ -600,23 +708,29 @@ namespace VolumioTelecomando
             vc.Attach(up, +1);
             Controls.AddRange(new Control[] { prev, play, next, down, mute, up });
 
-            bar.SetBounds(6, 88, 230, 40);
-            bar.Minimum = 0; bar.Maximum = 100; bar.TickFrequency = 10;
-            bar.BackColor = MainForm.BG;
-            bar.Scroll += (s, e) => { if (!updating) vc.SetAbsolute(bar.Value); };
+            bar.SetBounds(10, 94, 224, 26);
+            bar.UserChanged += v => vc.SetAbsolute(v);
             Controls.Add(bar);
             volLabel.SetBounds(240, 94, 56, 22);
             volLabel.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            volLabel.BackColor = Color.Transparent;
             Controls.Add(volLabel);
 
+            SetBackdrop(main.CurrentCover);
             main.Refresh_();
+        }
+
+        public void SetBackdrop(Image coverImg)
+        {
+            var old = BackgroundImage;
+            BackgroundImage = Backdrop.Blur(coverImg, ClientSize);
+            old?.Dispose();
+            Invalidate(true);
         }
 
         public void ShowVolume(int v)
         {
-            updating = true;
-            bar.Value = Math.Max(0, Math.Min(100, v));
-            updating = false;
+            bar.Value = v;
             volLabel.Text = v + "%";
         }
 

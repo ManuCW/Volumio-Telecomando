@@ -7,8 +7,11 @@
     <AssemblyName>VolumioTelecomando</AssemblyName>
     <RootNamespace>VolumioTelecomando</RootNamespace>
     <ApplicationIcon>telecomando.ico</ApplicationIcon>
-    <Version>1.0</Version>
+    <Version>1.1</Version>
     <Product>Telecomando Volumio</Product>
+    <Authors>ManuCW</Authors>
+    <Company>ManuCW (GitHub)</Company>
+    <Copyright>ManuCW - github.com/ManuCW</Copyright>
     <Nullable>disable</Nullable>
   </PropertyGroup>
   <ItemGroup>
