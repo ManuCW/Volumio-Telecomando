@@ -883,6 +883,7 @@ namespace VolumioTelecomando
         }
 
         List<Dictionary<string, object>> iaAlbums = new List<Dictionary<string, object>>();
+        bool iaPending, iaFailed;
 
         void DoSearch()
         {
@@ -921,9 +922,12 @@ namespace VolumioTelecomando
             {
                 // Internet Archive direttamente dal sito, in parallelo alla ricerca di Volumio
                 var q0 = where.Substring(7);
+                iaPending = true; iaFailed = false;
                 Task.Run(() => Archive.Search(q0)).ContinueWith(t =>
                 {
+                    iaPending = false;
                     iaAlbums = t.Result;
+                    iaFailed = t.Result.Count == 0;
                     if (history.Count > 0 && history.Peek() == where) Fill(lastLists);
                 }, TaskScheduler.FromCurrentSynchronizationContext());
             }
@@ -997,7 +1001,7 @@ namespace VolumioTelecomando
                 if (l.ContainsKey("direct")) { all.Add(l); continue; }
                 var lt = Api.Str(l, "title");
                 bool fromTube = lt.StartsWith("Monster Tube", StringComparison.OrdinalIgnoreCase);
-                if (fromTube && !IsIaList(l)) all.Add(l);
+                if (fromTube && (!IsIaList(l) || !direct)) all.Add(l);
             }
             foreach (var l in all)
             {
@@ -1024,7 +1028,9 @@ namespace VolumioTelecomando
                 }
             }
             list.EndUpdate();
-            info.Text = count == 0 ? (source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda o tutto l'album, [album] = doppio clic per aprire";
+            var iaNote = iaPending ? " · Internet Archive: sto ancora cercando..." : (iaFailed && history.Count > 0 && history.Peek().StartsWith("search:") ? " · Internet Archive non ha risposto o non ha trovato niente" : "");
+            if (IaPrefs.PreferMp3) iaNote += " · tracce IA in MP3 (cambia sopra per FLAC)";
+            info.Text = (count == 0 ? (iaPending ? "Cerco anche su Internet Archive..." : source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda o tutto l'album, [album] = doppio clic per aprire") + iaNote;
         }
 
         void Activate_(bool queue)
@@ -1098,8 +1104,13 @@ namespace VolumioTelecomando
         // Album trovati: prima quelli con FLAC, poi gli altri
         public static List<Dictionary<string, object>> Search(string q, int rows = 30)
         {
-            var flac = Task.Run(() => Api.Get(SearchUrl(q, true, rows), 15000));
-            var all = Task.Run(() => Api.Get(SearchUrl(q, false, rows), 15000));
+            Func<bool, string> fetch = onlyFlac =>
+            {
+                var r = Api.Get(SearchUrl(q, onlyFlac, rows), 30000);
+                return r ?? Api.Get(SearchUrl(q, onlyFlac, rows), 30000); // secondo tentativo
+            };
+            var flac = Task.Run(() => fetch(true));
+            var all = Task.Run(() => fetch(false));
             var outp = new List<Dictionary<string, object>>();
             var seen = new HashSet<string>();
             foreach (var pair in new[] { Tuple.Create(flac.Result, true), Tuple.Create(all.Result, false) })
