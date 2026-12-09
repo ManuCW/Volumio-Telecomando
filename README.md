@@ -21,7 +21,15 @@ da aprire con un doppio clic, senza installare niente. Si scarica dalla pagina *
 - Si collega da solo a **volumio.local**; se non risponde cerca Volumio sulla rete.
 - Copertina, titolo, qualità, play/pausa, brano precedente/successivo, stop.
 - Volume: tocco = 2 punti, tenendo premuto accelera; barra del volume e tasto muto.
-- **Cerca musica**: usa la ricerca di Volumio, quindi trova anche YouTube (Monster Tube) e
-  Internet Archive con i FLAC per primi. Doppio clic = suona subito, tasto destro = in coda.
+- **Cerca musica**: YouTube e Internet Archive (con i FLAC per primi; si può scegliere MP3).
+  Doppio clic = suona subito, tasto destro = in coda o tutto l'album.
+- **Buffer sul PC** per Internet Archive: il PC scarica il brano e lo passa a Volumio dalla rete
+  di casa, così la musica non va a pezzi (il programma deve restare aperto; la prima volta
+  Windows chiede di consentire l'accesso alla rete: rispondere **Consenti**).
+
+> **Importante — per YouTube serve Monster Tube.** Volumio da solo non sa suonare YouTube:
+> per cercare e ascoltare i brani di YouTube bisogna avere il plugin **Monster Tube** installato
+> su Volumio ([Monster-tube-installer](https://github.com/ManuCW/Monster-tube-installer)).
+> Internet Archive invece funziona per tutti, anche senza nessun plugin.
 - **Mini telecomando** sempre in primo piano (menu Finestra).
 - Tasti: Spazio, ← →, ↑ ↓, M e i tasti multimediali della tastiera.
