@@ -1005,9 +1005,12 @@ namespace VolumioTelecomando
                 all.Add(new Dictionary<string, object> { { "title", "Internet Archive · album (prima i FLAC)" }, { "items", new ArrayList(iaAlbums) }, { "direct", true } });
             // Dai risultati di Volumio teniamo solo YouTube (Monster Tube): niente Monster State,
             // Monster Wave, libreria locale o altri plugin. Internet Archive lo cerca il programma da solo.
+            // Il filtro delle fonti vale solo per i risultati della ricerca:
+            // dentro un album (di YouTube o altro) si mostra tutto il contenuto.
+            bool isSearch = history.Count > 0 && history.Peek().StartsWith("search:");
             foreach (var l in lists)
             {
-                if (l.ContainsKey("direct")) { all.Add(l); continue; }
+                if (l.ContainsKey("direct") || !isSearch) { all.Add(l); continue; }
                 var lt = Api.Str(l, "title");
                 bool fromTube = lt.StartsWith("Monster Tube", StringComparison.OrdinalIgnoreCase);
                 if (fromTube && (!IsIaList(l) || !direct)) all.Add(l);
