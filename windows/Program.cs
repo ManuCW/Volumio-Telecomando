@@ -1332,7 +1332,7 @@ namespace VolumioTelecomando
         static Entry Get(string k) { lock (entries) { Entry e; return entries.TryGetValue(k, out e) ? e : null; } }
 
         const int Chunk = 1024 * 1024;   // pezzi da 1 MB
-        const int Workers = 6;           // collegamenti in parallelo
+        const int Workers = 8;           // collegamenti in parallelo
 
         static void EnsureDownload(Entry e)
         {
@@ -1465,6 +1465,16 @@ namespace VolumioTelecomando
                 int kbs = (int)((done - d0) / 1024 / secs);
                 progress?.Invoke(fin ? 100 : total > 0 ? (int)(done * 100 / total) : 0, kbs);
                 if (fin) return true;
+                // Partenza anticipata: si comincia quando, alla velocita' attuale, il download
+                // finira' prima della musica (con un margine del 30%) e c'e' almeno 2 MB di scorta.
+                if (total > 0 && secs >= 3 && kbs > 0)
+                {
+                    double audioKbs = e.Mime == "audio/flac" ? 130 : 45;   // consumo tipico in KB/s
+                    double playSecs = total / 1024.0 / audioKbs;           // durata stimata del brano
+                    double leftDl = (total - done) / 1024.0 / kbs;         // secondi di download che mancano
+                    double played = done / 1024.0 / audioKbs;              // secondi di musica gia' scaricati
+                    if (done >= 2L * 1024 * 1024 && leftDl * 1.3 < playSecs && played >= 15) return true;
+                }
                 Thread.Sleep(300);
             }
         }
