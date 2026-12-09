@@ -11,3 +11,17 @@ Mostra titolo, artista, album e qualità del brano in riproduzione.
 ## APK
 
 Ogni modifica su `main` viene compilata da GitHub Actions: l'APK è nella pagina **Releases**.
+
+## Programma per Windows
+
+Nella cartella `windows/` c'è il telecomando anche per **Windows 10 e 11**: un solo file `.exe`,
+da aprire con un doppio clic, senza installare niente. Si scarica dalla pagina **Releases**
+(`VolumioTelecomando_Windows_VERSIONE_DATA_ORA.exe`).
+
+- Si collega da solo a **volumio.local**; se non risponde cerca Volumio sulla rete.
+- Copertina, titolo, qualità, play/pausa, brano precedente/successivo, stop.
+- Volume: tocco = 2 punti, tenendo premuto accelera; barra del volume e tasto muto.
+- **Cerca musica**: usa la ricerca di Volumio, quindi trova anche YouTube (Monster Tube) e
+  Internet Archive con i FLAC per primi. Doppio clic = suona subito, tasto destro = in coda.
+- **Mini telecomando** sempre in primo piano (menu Finestra).
+- Tasti: Spazio, ← →, ↑ ↓, M e i tasti multimediali della tastiera.

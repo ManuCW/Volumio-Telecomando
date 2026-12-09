@@ -1,0 +1,37 @@
+name: Compila programma Windows
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - '.github/workflows/build-windows.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compila
+        run: dotnet build windows/VolumioTelecomando.csproj -c Release
+      - name: Nome del file (versione, data e ora italiana)
+        shell: pwsh
+        run: |
+          [xml]$p = Get-Content windows/VolumioTelecomando.csproj
+          $ver = $p.Project.PropertyGroup.Version
+          $tz = [TimeZoneInfo]::FindSystemTimeZoneById("W. Europe Standard Time")
+          $now = [TimeZoneInfo]::ConvertTimeFromUtc((Get-Date).ToUniversalTime(), $tz)
+          $name = "VolumioTelecomando_Windows_${ver}_" + $now.ToString("dd-MM-yyyy_HH-mm") + ".exe"
+          Copy-Item windows/bin/Release/net48/VolumioTelecomando.exe $name
+          "EXE_NAME=$name" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Pubblica nella pagina Releases
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete windows -y --cleanup-tag || true
+          gh release create windows "$EXE_NAME" --title "Telecomando Volumio per Windows" --notes "Programma per Windows: scarica il file .exe e aprilo con un doppio clic (serve Windows 10 o 11)." --latest=false

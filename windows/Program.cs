@@ -1,0 +1,822 @@
+// Telecomando Volumio per Windows
+// Comanda Volumio dalla rete con la sua API REST (http://INDIRIZZO/api/v1/...).
+// Funzioni: brano in riproduzione con copertina, play/pausa, precedente/successivo, stop,
+// volume (tocco = 2 punti, tenendo premuto accelera), muto, ricerca (anche YouTube
+// tramite Monster Tube), mini telecomando sempre in primo piano, ricerca di Volumio in rete.
+
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace VolumioTelecomando
+{
+    static class Program
+    {
+        [STAThread]
+        static void Main()
+        {
+            ServicePointManager.DefaultConnectionLimit = 300;
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            Application.Run(new MainForm());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Rete
+    // ------------------------------------------------------------------
+    static class Api
+    {
+        public static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+
+        public static string Get(string url, int timeoutMs = 4000)
+        {
+            try
+            {
+                var rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.Timeout = timeoutMs;
+                rq.ReadWriteTimeout = timeoutMs;
+                rq.UserAgent = "VolumioTelecomando-Windows";
+                using (var rs = (HttpWebResponse)rq.GetResponse())
+                using (var sr = new StreamReader(rs.GetResponseStream(), Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch { return null; }
+        }
+
+        public static string Post(string url, object body, int timeoutMs = 8000)
+        {
+            try
+            {
+                var data = Encoding.UTF8.GetBytes(Json.Serialize(body));
+                var rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.Method = "POST";
+                rq.ContentType = "application/json";
+                rq.Timeout = timeoutMs;
+                rq.ContentLength = data.Length;
+                using (var s = rq.GetRequestStream()) s.Write(data, 0, data.Length);
+                using (var rs = (HttpWebResponse)rq.GetResponse())
+                using (var sr = new StreamReader(rs.GetResponseStream(), Encoding.UTF8))
+                    return sr.ReadToEnd();
+            }
+            catch { return null; }
+        }
+
+        public static Image GetImage(string url)
+        {
+            try
+            {
+                var rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.Timeout = 6000;
+                using (var rs = rq.GetResponse())
+                using (var ms = new MemoryStream())
+                {
+                    rs.GetResponseStream().CopyTo(ms);
+                    ms.Position = 0;
+                    return Image.FromStream(new MemoryStream(ms.ToArray()));
+                }
+            }
+            catch { return null; }
+        }
+
+        public static Dictionary<string, object> Parse(string s)
+        {
+            try { return Json.Deserialize<Dictionary<string, object>>(s); } catch { return null; }
+        }
+
+        public static string Str(Dictionary<string, object> d, string k)
+        {
+            object v;
+            return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : "";
+        }
+
+        public static int Int(Dictionary<string, object> d, string k, int def = -1)
+        {
+            object v;
+            if (d == null || !d.TryGetValue(k, out v) || v == null) return def;
+            try { return Convert.ToInt32(v); } catch { return def; }
+        }
+
+        public static bool IsVolumio(string host, int timeout = 900)
+        {
+            var r = Get("http://" + host + "/api/v1/getState", timeout);
+            return r != null && r.Contains("\"status\"");
+        }
+    }
+
+    static class Settings
+    {
+        static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VolumioTelecomando");
+        static readonly string File_ = Path.Combine(Dir, "indirizzo.txt");
+
+        public static string Host
+        {
+            get { try { var h = File.Exists(File_) ? File.ReadAllText(File_).Trim() : ""; return h == "" ? "volumio.local" : h; } catch { return "volumio.local"; } }
+            set { try { Directory.CreateDirectory(Dir); File.WriteAllText(File_, value.Trim()); } catch { } }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Pulsante tondo disegnato
+    // ------------------------------------------------------------------
+    class RoundButton : Button
+    {
+        public Color Fill = Color.FromArgb(44, 40, 62);
+        public Color FillHover = Color.FromArgb(62, 56, 88);
+        bool hover, down;
+
+        public RoundButton(string text, int size, float font)
+        {
+            Text = text;
+            Size = new Size(size, size);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            ForeColor = Color.White;
+            BackColor = Color.Transparent;
+            Font = new Font("Segoe UI Symbol", font, FontStyle.Regular);
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Parent != null ? Parent.BackColor : Color.Black);
+            int pad = down ? 4 : 1;
+            var r = new Rectangle(pad, pad, Width - 2 * pad - 1, Height - 2 * pad - 1);
+            using (var b = new SolidBrush(hover ? FillHover : Fill)) g.FillEllipse(b, r);
+            TextRenderer.DrawText(g, Text, Font, r, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Finestra principale
+    // ------------------------------------------------------------------
+    class MainForm : Form
+    {
+        public static readonly Color BG = Color.FromArgb(18, 16, 28);
+        public static readonly Color CARD = Color.FromArgb(30, 27, 46);
+        public static readonly Color ACCENT = Color.FromArgb(48, 200, 120);
+        public static readonly Color DIM = Color.FromArgb(160, 160, 175);
+
+        readonly PictureBox cover = new PictureBox();
+        readonly Label title = new Label(), artist = new Label(), quality = new Label(), status = new Label(), volLabel = new Label();
+        readonly TrackBar volBar = new TrackBar();
+        RoundButton playBtn, muteBtn;
+        readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer { Interval = 2500 };
+        internal readonly VolumeController vol;
+        MiniForm mini;
+        string lastArt = "";
+        bool searching, updatingBar;
+        public string LastStatus = "";
+        public bool Muted;
+
+        public string Host => Settings.Host;
+
+        public MainForm()
+        {
+            Text = "Telecomando Volumio";
+            try { Icon = new Icon(Assembly.GetExecutingAssembly().GetManifestResourceStream("telecomando.ico")); } catch { }
+            BackColor = BG;
+            ForeColor = Color.White;
+            Font = new Font("Segoe UI", 10f);
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            ClientSize = new Size(420, 690);
+            KeyPreview = true;
+            vol = new VolumeController(this);
+
+            // Menu in alto
+            var menu = new MenuStrip { BackColor = CARD, ForeColor = Color.White, Renderer = new DarkRenderer() };
+            var mVolumio = new ToolStripMenuItem("Volumio");
+            mVolumio.DropDownItems.Add("Cerca Volumio in rete", null, (s, e) => Discover(true));
+            mVolumio.DropDownItems.Add("Imposta indirizzo...", null, (s, e) => AskHost());
+            mVolumio.DropDownItems.Add("Apri Volumio nel browser", null, (s, e) => { try { System.Diagnostics.Process.Start("http://" + Host); } catch { } });
+            var mView = new ToolStripMenuItem("Finestra");
+            mView.DropDownItems.Add("Mini telecomando (sempre in primo piano)", null, (s, e) => ShowMini());
+            var mInfo = new ToolStripMenuItem("Info", null, (s, e) => ShowInfo());
+            menu.Items.AddRange(new ToolStripItem[] { mVolumio, mView, mInfo });
+            Controls.Add(menu);
+            MainMenuStrip = menu;
+
+            int y = 40;
+            cover.SetBounds(110, y, 200, 200);
+            cover.SizeMode = PictureBoxSizeMode.Zoom;
+            cover.BackColor = CARD;
+            Controls.Add(cover);
+            y += 212;
+
+            Lbl(title, y, 15f, FontStyle.Bold, Color.White, 52); title.Text = "Telecomando"; y += 54;
+            Lbl(artist, y, 10.5f, FontStyle.Regular, DIM, 24); y += 26;
+            Lbl(quality, y, 9f, FontStyle.Bold, ACCENT, 20); y += 30;
+
+            // Tasti principali
+            var prev = new RoundButton("⏮", 64, 18f);
+            playBtn = new RoundButton("▶", 84, 24f) { Fill = ACCENT, FillHover = Color.FromArgb(70, 225, 145) };
+            var next = new RoundButton("⏭", 64, 18f);
+            prev.Location = new Point(90, y + 10); playBtn.Location = new Point(168, y); next.Location = new Point(266, y + 10);
+            prev.Click += (s, e) => Send("prev");
+            playBtn.Click += (s, e) => Send("toggle");
+            next.Click += (s, e) => Send("next");
+            Controls.AddRange(new Control[] { prev, playBtn, next });
+            y += 96;
+
+            var vDown = new RoundButton("−", 52, 20f);
+            var stop = new RoundButton("■", 52, 15f);
+            muteBtn = new RoundButton("🔇", 52, 15f);
+            var vUp = new RoundButton("+", 52, 20f);
+            vDown.Location = new Point(70, y); stop.Location = new Point(150, y); muteBtn.Location = new Point(220, y); vUp.Location = new Point(300, y);
+            vol.Attach(vDown, -1);
+            vol.Attach(vUp, +1);
+            stop.Click += (s, e) => Send("stop");
+            muteBtn.Click += (s, e) => Send(Muted ? "volume&volume=unmute" : "volume&volume=mute");
+            Controls.AddRange(new Control[] { vDown, stop, muteBtn, vUp });
+            y += 62;
+
+            // Barra del volume
+            volBar.SetBounds(40, y, 280, 40);
+            volBar.Minimum = 0; volBar.Maximum = 100; volBar.TickFrequency = 10; volBar.SmallChange = 2; volBar.LargeChange = 10;
+            volBar.BackColor = BG;
+            volBar.Scroll += (s, e) => { if (!updatingBar) vol.SetAbsolute(volBar.Value); };
+            Controls.Add(volBar);
+            volLabel.SetBounds(325, y + 6, 70, 24);
+            volLabel.ForeColor = Color.White;
+            volLabel.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            Controls.Add(volLabel);
+            y += 46;
+
+            // Ricerca
+            var search = new Button { Text = "🔍  Cerca musica (anche YouTube)", FlatStyle = FlatStyle.Flat, BackColor = CARD, ForeColor = Color.White, Cursor = Cursors.Hand };
+            search.FlatAppearance.BorderSize = 0;
+            search.SetBounds(40, y, 340, 38);
+            search.Click += (s, e) => new SearchForm(this).Show(this);
+            Controls.Add(search);
+            y += 46;
+
+            Lbl(status, y, 9f, FontStyle.Regular, DIM, 20);
+
+            poll.Tick += (s, e) => Refresh_();
+            Shown += (s, e) => Start();
+            FormClosing += (s, e) => poll.Stop();
+        }
+
+        void Lbl(Label l, int y, float size, FontStyle st, Color c, int h)
+        {
+            l.SetBounds(16, y, 388, h);
+            l.TextAlign = ContentAlignment.MiddleCenter;
+            l.Font = new Font("Segoe UI", size, st);
+            l.ForeColor = c;
+            l.AutoEllipsis = true;
+            Controls.Add(l);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (ActiveControl is TextBox) return base.ProcessCmdKey(ref msg, keyData);
+            switch (keyData)
+            {
+                case Keys.Space: case Keys.MediaPlayPause: Send("toggle"); return true;
+                case Keys.Left: case Keys.MediaPreviousTrack: Send("prev"); return true;
+                case Keys.Right: case Keys.MediaNextTrack: Send("next"); return true;
+                case Keys.Up: case Keys.VolumeUp: vol.Step(+2); return true;
+                case Keys.Down: case Keys.VolumeDown: vol.Step(-2); return true;
+                case Keys.M: Send(Muted ? "volume&volume=unmute" : "volume&volume=mute"); return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
+        // --- Avvio: prima volumio.local (o l'indirizzo salvato), poi ricerca in rete
+        void Start()
+        {
+            status.Text = "Mi collego a " + Host + "...";
+            Task.Run(() => Api.IsVolumio(Host, 2500)).ContinueWith(t =>
+            {
+                if (t.Result) { status.Text = "Collegato a " + Host; Refresh_(); poll.Start(); }
+                else Discover(false);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        public void Discover(bool manual)
+        {
+            if (searching) return;
+            searching = true;
+            status.Text = "Cerco Volumio sulla rete...";
+            Task.Run(() =>
+            {
+                if (Api.IsVolumio("volumio.local", 2500)) return "volumio.local";
+                foreach (var prefix in LocalPrefixes())
+                {
+                    string found = null;
+                    var tasks = Enumerable.Range(1, 254).Select(i => Task.Run(() =>
+                    {
+                        var ip = prefix + i;
+                        if (found == null && Api.IsVolumio(ip, 900)) found = ip;
+                    })).ToArray();
+                    Task.WaitAll(tasks, 8000);
+                    if (found != null) return found;
+                }
+                return null;
+            }).ContinueWith(t =>
+            {
+                searching = false;
+                if (t.Result == null)
+                {
+                    status.Text = "Volumio non trovato: menu Volumio › Imposta indirizzo";
+                    if (manual) MessageBox.Show(this, "Non ho trovato Volumio in rete.\nControlla che sia acceso e sulla stessa rete del PC, oppure scrivi il suo indirizzo IP.", "Telecomando Volumio");
+                }
+                else
+                {
+                    Settings.Host = t.Result;
+                    status.Text = "Collegato a " + t.Result;
+                    lastArt = "";
+                    Refresh_();
+                    poll.Start();
+                }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        static IEnumerable<string> LocalPrefixes()
+        {
+            var list = new List<string>();
+            foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (ni.OperationalStatus != OperationalStatus.Up || ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                var p = ni.GetIPProperties();
+                bool hasGw = p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+                foreach (var ua in p.UnicastAddresses)
+                {
+                    if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                    var s = ua.Address.ToString();
+                    if (s.StartsWith("169.254.")) continue;
+                    var pre = s.Substring(0, s.LastIndexOf('.') + 1);
+                    if (hasGw) list.Insert(0, pre); else list.Add(pre);
+                }
+            }
+            return list.Distinct();
+        }
+
+        void AskHost()
+        {
+            var h = Prompt("Indirizzo di Volumio (es. volumio.local o 192.168.1.50):", Host);
+            if (string.IsNullOrWhiteSpace(h)) return;
+            Settings.Host = h.Trim();
+            lastArt = "";
+            Start();
+        }
+
+        string Prompt(string text, string value)
+        {
+            using (var f = new Form { Text = "Telecomando Volumio", ClientSize = new Size(380, 120), FormBorderStyle = FormBorderStyle.FixedDialog, StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false })
+            {
+                var l = new Label { Text = text, Left = 12, Top = 12, Width = 356 };
+                var t = new TextBox { Text = value, Left = 12, Top = 40, Width = 356 };
+                var ok = new Button { Text = "OK", Left = 212, Top = 78, Width = 75, DialogResult = DialogResult.OK };
+                var no = new Button { Text = "Annulla", Left = 293, Top = 78, Width = 75, DialogResult = DialogResult.Cancel };
+                f.Controls.AddRange(new Control[] { l, t, ok, no });
+                f.AcceptButton = ok; f.CancelButton = no;
+                return f.ShowDialog(this) == DialogResult.OK ? t.Text : null;
+            }
+        }
+
+        void ShowInfo()
+        {
+            var v = Assembly.GetExecutingAssembly().GetName().Version;
+            MessageBox.Show(this,
+                "Telecomando Volumio per Windows\nVersione " + v.Major + "." + v.Minor +
+                "\n\nVolumio: " + Host +
+                "\n\nTasti: Spazio = play/pausa, ← → = brano, ↑ ↓ = volume, M = muto.\nFunzionano anche i tasti multimediali della tastiera.",
+                "Info");
+        }
+
+        void ShowMini()
+        {
+            if (mini == null || mini.IsDisposed) mini = new MiniForm(this);
+            mini.Show();
+            mini.Activate();
+        }
+
+        // --- Comandi
+        public void Send(string cmd)
+        {
+            var host = Host;
+            Task.Run(() => Api.Get("http://" + host + "/api/v1/commands/?cmd=" + cmd, 4000)).ContinueWith(t =>
+            {
+                if (t.Result == null) status.Text = "Volumio non risponde";
+                else { BeginInvoke(new Action(() => Task.Delay(400).ContinueWith(_ => BeginInvoke(new Action(Refresh_))))); }
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        public void Refresh_()
+        {
+            var host = Host;
+            Task.Run(() => Api.Get("http://" + host + "/api/v1/getState", 3000)).ContinueWith(t =>
+            {
+                var j = Api.Parse(t.Result);
+                if (j == null) { status.Text = "Volumio non risponde (" + host + ")"; return; }
+                var st = Api.Str(j, "status");
+                LastStatus = st;
+                var tt = Api.Str(j, "title");
+                title.Text = tt == "" ? "Nessun brano" : tt;
+                artist.Text = string.Join(" · ", new[] { Api.Str(j, "artist"), Api.Str(j, "album") }.Where(x => x != ""));
+                quality.Text = string.Join("   ", new[] { Api.Str(j, "trackType").ToUpper(), Api.Str(j, "samplerate"), Api.Str(j, "bitdepth") }.Where(x => x != ""));
+                status.Text = (st == "play" ? "In riproduzione" : st == "pause" ? "In pausa" : "Fermo") + " · " + host;
+                playBtn.Text = st == "play" ? "⏸" : "▶";
+                playBtn.Invalidate();
+                Muted = j.ContainsKey("mute") && j["mute"] is bool && (bool)j["mute"];
+                muteBtn.Fill = Muted ? Color.FromArgb(200, 70, 70) : Color.FromArgb(44, 40, 62);
+                muteBtn.Invalidate();
+                int v = Api.Int(j, "volume");
+                if (!vol.Busy && v >= 0) ShowVolume(v, true);
+                LoadArt(host, Api.Str(j, "albumart"));
+                if (mini != null && !mini.IsDisposed) mini.Update_(title.Text, st, vol.Busy ? vol.Target : v, Muted);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        public void ShowVolume(int v, bool fromVolumio)
+        {
+            if (fromVolumio) vol.Known = v;
+            updatingBar = true;
+            volBar.Value = Math.Max(0, Math.Min(100, v));
+            updatingBar = false;
+            volLabel.Text = v + "%";
+            if (mini != null && !mini.IsDisposed) mini.ShowVolume(v);
+        }
+
+        void LoadArt(string host, string art)
+        {
+            if (art == lastArt) return;
+            lastArt = art;
+            if (art == "") { cover.Image = null; return; }
+            var url = art.StartsWith("http") ? art : "http://" + host + (art.StartsWith("/") ? "" : "/") + art;
+            Task.Run(() => Api.GetImage(url)).ContinueWith(t => { if (t.Result != null) cover.Image = t.Result; }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Volume: tocco = 2 punti; tenendo premuto parte dopo 0,35 s, accelera dopo 2 s e 4 s.
+    // Manda a Volumio solo l'ultimo valore voluto (niente code di comandi).
+    // ------------------------------------------------------------------
+    class VolumeController
+    {
+        readonly MainForm form;
+        readonly System.Windows.Forms.Timer repeat = new System.Windows.Forms.Timer();
+        int dir;
+        DateTime heldSince, touchedAt = DateTime.MinValue;
+        public int Known = -1, Target = -1;
+        int sending;
+
+        public VolumeController(MainForm f)
+        {
+            form = f;
+            repeat.Tick += (s, e) =>
+            {
+                double held = (DateTime.Now - heldSince).TotalMilliseconds;
+                int step = held < 2000 ? 1 : held < 4000 ? 2 : 3;
+                repeat.Interval = held < 2000 ? 120 : 85;
+                Step(dir * step);
+            };
+        }
+
+        public bool Busy => (DateTime.Now - touchedAt).TotalMilliseconds < 1500;
+
+        public void Attach(Control b, int d)
+        {
+            b.MouseDown += (s, e) =>
+            {
+                if (e.Button != MouseButtons.Left) return;
+                dir = d;
+                Step(d * 2);
+                heldSince = DateTime.Now;
+                repeat.Interval = 350;
+                repeat.Start();
+            };
+            b.MouseUp += (s, e) => repeat.Stop();
+            b.MouseLeave += (s, e) => repeat.Stop();
+        }
+
+        public void Step(int delta)
+        {
+            int baseV = Busy && Target >= 0 ? Target : Known;
+            if (baseV < 0) { form.Send(delta > 0 ? "volume&volume=plus" : "volume&volume=minus"); return; }
+            SetAbsolute(baseV + delta);
+        }
+
+        public void SetAbsolute(int v)
+        {
+            v = Math.Max(0, Math.Min(100, v));
+            touchedAt = DateTime.Now;
+            Target = v;
+            form.ShowVolume(v, false);
+            Flush();
+        }
+
+        void Flush()
+        {
+            if (Interlocked.Exchange(ref sending, 1) == 1) return;
+            var host = form.Host;
+            Task.Run(() =>
+            {
+                try
+                {
+                    int sent = -1;
+                    while (Target != sent)
+                    {
+                        int v = Target;
+                        if (Api.Get("http://" + host + "/api/v1/commands/?cmd=volume&volume=" + v, 3000) == null) break;
+                        sent = v;
+                        Known = v;
+                    }
+                }
+                finally { Interlocked.Exchange(ref sending, 0); }
+            });
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Mini telecomando sempre in primo piano
+    // ------------------------------------------------------------------
+    class MiniForm : Form
+    {
+        readonly MainForm main;
+        readonly Label song = new Label(), volLabel = new Label();
+        readonly TrackBar bar = new TrackBar();
+        readonly RoundButton play, mute;
+        bool updating;
+
+        public MiniForm(MainForm m)
+        {
+            main = m;
+            Text = "Volumio";
+            Icon = m.Icon;
+            TopMost = true;
+            FormBorderStyle = FormBorderStyle.FixedToolWindow;
+            BackColor = MainForm.BG;
+            ForeColor = Color.White;
+            ClientSize = new Size(300, 150);
+            StartPosition = FormStartPosition.Manual;
+            var wa = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(wa.Right - Width - 16, wa.Bottom - Height - 16);
+
+            song.SetBounds(10, 6, 280, 22);
+            song.AutoEllipsis = true;
+            song.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold);
+            Controls.Add(song);
+
+            var prev = new RoundButton("⏮", 40, 12f);
+            play = new RoundButton("▶", 46, 15f) { Fill = MainForm.ACCENT };
+            var next = new RoundButton("⏭", 40, 12f);
+            var down = new RoundButton("−", 40, 15f);
+            var up = new RoundButton("+", 40, 15f);
+            mute = new RoundButton("🔇", 40, 11f);
+            prev.Location = new Point(10, 34); play.Location = new Point(54, 31); next.Location = new Point(104, 34);
+            down.Location = new Point(158, 34); mute.Location = new Point(202, 34); up.Location = new Point(246, 34);
+            prev.Click += (s, e) => main.Send("prev");
+            play.Click += (s, e) => main.Send("toggle");
+            next.Click += (s, e) => main.Send("next");
+            mute.Click += (s, e) => main.Send(main.Muted ? "volume&volume=unmute" : "volume&volume=mute");
+            var vc = main.vol;
+            vc.Attach(down, -1);
+            vc.Attach(up, +1);
+            Controls.AddRange(new Control[] { prev, play, next, down, mute, up });
+
+            bar.SetBounds(6, 88, 230, 40);
+            bar.Minimum = 0; bar.Maximum = 100; bar.TickFrequency = 10;
+            bar.BackColor = MainForm.BG;
+            bar.Scroll += (s, e) => { if (!updating) vc.SetAbsolute(bar.Value); };
+            Controls.Add(bar);
+            volLabel.SetBounds(240, 94, 56, 22);
+            volLabel.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            Controls.Add(volLabel);
+
+            main.Refresh_();
+        }
+
+        public void ShowVolume(int v)
+        {
+            updating = true;
+            bar.Value = Math.Max(0, Math.Min(100, v));
+            updating = false;
+            volLabel.Text = v + "%";
+        }
+
+        public void Update_(string title, string status, int v, bool muted)
+        {
+            song.Text = title;
+            play.Text = status == "play" ? "⏸" : "▶";
+            play.Invalidate();
+            mute.Fill = muted ? Color.FromArgb(200, 70, 70) : Color.FromArgb(44, 40, 62);
+            mute.Invalidate();
+            if (v >= 0) ShowVolume(v);
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Ricerca: usa la ricerca di Volumio (trova anche YouTube con Monster Tube)
+    // ------------------------------------------------------------------
+    class SearchForm : Form
+    {
+        readonly MainForm main;
+        readonly TextBox box = new TextBox();
+        readonly ListView list = new ListView();
+        readonly Label info = new Label();
+        readonly ComboBox source = new ComboBox();
+        readonly Stack<string> history = new Stack<string>();
+        List<Dictionary<string, object>> lastLists = new List<Dictionary<string, object>>();
+
+        public SearchForm(MainForm m)
+        {
+            main = m;
+            Text = "Cerca musica";
+            Icon = m.Icon;
+            BackColor = MainForm.BG;
+            ForeColor = Color.White;
+            Font = new Font("Segoe UI", 10f);
+            ClientSize = new Size(620, 560);
+            StartPosition = FormStartPosition.CenterParent;
+            MinimumSize = new Size(480, 400);
+
+            box.SetBounds(12, 12, 420, 30);
+            box.Font = new Font("Segoe UI", 12f);
+            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
+            var go = new Button { Text = "Cerca", FlatStyle = FlatStyle.Flat, BackColor = MainForm.ACCENT, ForeColor = Color.Black };
+            go.FlatAppearance.BorderSize = 0;
+            go.SetBounds(440, 12, 80, 30);
+            go.Click += (s, e) => DoSearch();
+            var back = new Button { Text = "← Indietro", FlatStyle = FlatStyle.Flat, BackColor = MainForm.CARD, ForeColor = Color.White };
+            back.FlatAppearance.BorderSize = 0;
+            back.SetBounds(526, 12, 82, 30);
+            back.Click += (s, e) => GoBack();
+
+            source.DropDownStyle = ComboBoxStyle.DropDownList;
+            source.Items.AddRange(new object[] { "Tutte le fonti", "Solo YouTube", "Solo Internet Archive (prima i FLAC)" });
+            source.SelectedIndex = 0;
+            source.SetBounds(12, 48, 300, 24);
+            source.SelectedIndexChanged += (s, e) => Fill(lastLists);
+
+            info.SetBounds(12, 74, 596, 22);
+            info.ForeColor = MainForm.DIM;
+            info.Text = "Scrivi un artista o un brano e premi Invio. Doppio clic = suona subito, tasto destro = metti in coda.";
+
+            list.SetBounds(12, 100, 596, 448);
+            list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            list.View = View.Details;
+            list.FullRowSelect = true;
+            list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+            list.BackColor = MainForm.CARD;
+            list.ForeColor = Color.White;
+            list.BorderStyle = BorderStyle.None;
+            list.Columns.Add("Titolo", 330);
+            list.Columns.Add("Artista", 170);
+            list.Columns.Add("Fonte", 90);
+            list.ShowGroups = true;
+            list.DoubleClick += (s, e) => Activate_(false);
+            list.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) Activate_(false); if (e.KeyCode == Keys.Back) GoBack(); };
+            var ctx = new ContextMenuStrip();
+            ctx.Items.Add("Suona subito", null, (s, e) => Activate_(false));
+            ctx.Items.Add("Metti in coda", null, (s, e) => Activate_(true));
+            list.ContextMenuStrip = ctx;
+
+            Controls.AddRange(new Control[] { box, go, back, source, info, list });
+            Shown += (s, e) => box.Focus();
+        }
+
+        void DoSearch()
+        {
+            var q = box.Text.Trim();
+            if (q == "") return;
+            history.Clear();
+            Load_("search:" + q);
+        }
+
+        void GoBack()
+        {
+            if (history.Count > 1) { history.Pop(); var prev = history.Pop(); Load_(prev); }
+        }
+
+        // where: "search:testo" oppure "browse:uri"
+        void Load_(string where)
+        {
+            history.Push(where);
+            info.Text = "Cerco...";
+            list.Items.Clear();
+            var host = main.Host;
+            Task.Run(() =>
+            {
+                string url = where.StartsWith("search:")
+                    ? "http://" + host + "/api/v1/search?query=" + Uri.EscapeDataString(where.Substring(7))
+                    : "http://" + host + "/api/v1/browse?uri=" + Uri.EscapeDataString(where.Substring(7));
+                return Api.Get(url, 25000);
+            }).ContinueWith(t =>
+            {
+                var j = Api.Parse(t.Result);
+                if (j == null) { info.Text = "Volumio non risponde o non ha trovato niente."; return; }
+                var lists = new List<Dictionary<string, object>>();
+                object nav;
+                if (j.TryGetValue("navigation", out nav) && nav is Dictionary<string, object> n && n.ContainsKey("lists") && n["lists"] is ArrayList al)
+                    foreach (var o in al) if (o is Dictionary<string, object> d) lists.Add(d);
+                lastLists = lists;
+                Fill(lists);
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        void Fill(List<Dictionary<string, object>> lists)
+        {
+            list.BeginUpdate();
+            list.Items.Clear();
+            list.Groups.Clear();
+            int count = 0;
+            foreach (var l in lists)
+            {
+                var gt = Api.Str(l, "title");
+                bool isIa = gt.IndexOf("Internet Archive", StringComparison.OrdinalIgnoreCase) >= 0 || gt.IndexOf("FLAC", StringComparison.OrdinalIgnoreCase) >= 0;
+                bool isYt = !isIa && (gt.IndexOf("Monster Tube", StringComparison.OrdinalIgnoreCase) >= 0 || gt.IndexOf("YouTube", StringComparison.OrdinalIgnoreCase) >= 0);
+                if (source.SelectedIndex == 1 && !isYt) continue;
+                if (source.SelectedIndex == 2 && !isIa) continue;
+                var g = new ListViewGroup(gt == "" ? "Risultati" : gt);
+                list.Groups.Add(g);
+                if (!(l.ContainsKey("items") && l["items"] is ArrayList items0)) continue;
+                var items = isIa
+                    ? items0.Cast<object>().OrderBy(o => (o is Dictionary<string, object> d0 && (Api.Str(d0, "title") + Api.Str(d0, "trackType") + Api.Str(d0, "uri")).IndexOf("flac", StringComparison.OrdinalIgnoreCase) >= 0) ? 0 : 1).ToList()
+                    : items0.Cast<object>().ToList();
+                foreach (var o in items)
+                {
+                    if (!(o is Dictionary<string, object> it)) continue;
+                    var type = Api.Str(it, "type");
+                    var name = Api.Str(it, "title");
+                    if (type == "folder" || type.Contains("folder") || type == "playlist") name = "📁  " + name;
+                    var row = new ListViewItem(new[] { name, Api.Str(it, "artist"), Api.Str(it, "service") }, g) { Tag = it };
+                    list.Items.Add(row);
+                    count++;
+                }
+            }
+            list.EndUpdate();
+            info.Text = count == 0 ? (source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive: attivalo nelle impostazioni di Monster Tube." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda, 📁 = apri";
+        }
+
+        void Activate_(bool queue)
+        {
+            if (list.SelectedItems.Count == 0) return;
+            var it = list.SelectedItems[0].Tag as Dictionary<string, object>;
+            if (it == null) return;
+            var type = Api.Str(it, "type");
+            var uri = Api.Str(it, "uri");
+            bool isFolder = type == "folder" || type.Contains("folder") || type == "playlist" || type == "album" || type == "artist";
+            if (isFolder && !queue) { Load_("browse:" + uri); return; }
+            var host = main.Host;
+            info.Text = queue ? "Metto in coda..." : "Faccio partire su Volumio...";
+            Task.Run(() => queue
+                ? Api.Post("http://" + host + "/api/v1/addToQueue", new Dictionary<string, object> { { "uri", uri }, { "service", Api.Str(it, "service") }, { "title", Api.Str(it, "title") } })
+                : Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", it } }))
+            .ContinueWith(t =>
+            {
+                info.Text = t.Result == null ? "Volumio non ha accettato il comando." : (queue ? "Aggiunto alla coda." : "In riproduzione su Volumio.");
+                main.Refresh_();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    // Menu scuro
+    class DarkRenderer : ToolStripProfessionalRenderer
+    {
+        public DarkRenderer() : base(new DarkColors()) { }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e) { e.TextColor = Color.White; base.OnRenderItemText(e); }
+    }
+
+    class DarkColors : ProfessionalColorTable
+    {
+        public override Color MenuItemSelected => Color.FromArgb(62, 56, 88);
+        public override Color MenuItemSelectedGradientBegin => Color.FromArgb(62, 56, 88);
+        public override Color MenuItemSelectedGradientEnd => Color.FromArgb(62, 56, 88);
+        public override Color MenuItemPressedGradientBegin => Color.FromArgb(44, 40, 62);
+        public override Color MenuItemPressedGradientEnd => Color.FromArgb(44, 40, 62);
+        public override Color ToolStripDropDownBackground => Color.FromArgb(30, 27, 46);
+        public override Color ImageMarginGradientBegin => Color.FromArgb(30, 27, 46);
+        public override Color ImageMarginGradientMiddle => Color.FromArgb(30, 27, 46);
+        public override Color ImageMarginGradientEnd => Color.FromArgb(30, 27, 46);
+        public override Color MenuBorder => Color.FromArgb(62, 56, 88);
+        public override Color MenuItemBorder => Color.FromArgb(62, 56, 88);
+        public override Color MenuStripGradientBegin => Color.FromArgb(30, 27, 46);
+        public override Color MenuStripGradientEnd => Color.FromArgb(30, 27, 46);
+    }
+}
