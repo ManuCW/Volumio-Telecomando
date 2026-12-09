@@ -797,6 +797,7 @@ namespace VolumioTelecomando
         readonly ListView list = new ListView();
         readonly Label info = new Label();
         readonly ComboBox source = new ComboBox();
+        readonly ComboBox iaQuality = new ComboBox();
         readonly Stack<string> history = new Stack<string>();
         List<Dictionary<string, object>> lastLists = new List<Dictionary<string, object>>();
 
@@ -830,6 +831,16 @@ namespace VolumioTelecomando
             source.SetBounds(12, 48, 300, 24);
             source.SelectedIndexChanged += (s, e) => Fill(lastLists);
 
+            iaQuality.DropDownStyle = ComboBoxStyle.DropDownList;
+            iaQuality.Items.AddRange(new object[] { "Internet Archive: FLAC (massima qualità)", "Internet Archive: MP3 (più fluido)" });
+            iaQuality.SelectedIndex = IaPrefs.PreferMp3 ? 1 : 0;
+            iaQuality.SetBounds(320, 48, 288, 24);
+            iaQuality.SelectedIndexChanged += (s, e) =>
+            {
+                IaPrefs.PreferMp3 = iaQuality.SelectedIndex == 1;
+                if (history.Count > 0 && history.Peek().StartsWith("iaalb:")) { var w = history.Pop(); Load_(w); }
+            };
+
             info.SetBounds(12, 74, 596, 22);
             info.ForeColor = MainForm.DIM;
             info.Text = "Scrivi un artista o un brano e premi Invio. Doppio clic = suona subito, tasto destro = metti in coda.";
@@ -860,7 +871,7 @@ namespace VolumioTelecomando
             });
             list.ContextMenuStrip = ctx;
 
-            Controls.AddRange(new Control[] { box, go, back, source, info, list });
+            Controls.AddRange(new Control[] { box, go, back, source, iaQuality, info, list });
             Shown += (s, e) => box.Focus();
         }
 
@@ -889,7 +900,7 @@ namespace VolumioTelecomando
             if (where.StartsWith("iaalb:"))
             {
                 var id = where.Substring(6);
-                Task.Run(() => Archive.Tracks(id)).ContinueWith(t =>
+                Task.Run(() => Archive.Tracks(id, IaPrefs.PreferMp3)).ContinueWith(t =>
                 {
                     var lst = new Dictionary<string, object> { { "title", "Internet Archive · tracce dell'album (formato migliore)" }, { "items", new ArrayList(t.Result) } };
                     lastLists = new List<Dictionary<string, object>> { lst };
@@ -936,11 +947,11 @@ namespace VolumioTelecomando
             info.Text = "Preparo l'album...";
             Task.Run(() =>
             {
-                var tracks = Archive.Tracks(id);
+                var tracks = Archive.Tracks(id, IaPrefs.PreferMp3);
                 if (tracks.Count == 0) return "Questo album non ha file audio scaricabili.";
-                if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", Archive.VolumioItem(tracks[0]) } }) == null)
+                if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", Archive.VolumioItem(tracks[0], host) } }) == null)
                     return "Volumio non ha accettato il comando.";
-                foreach (var t in tracks.Skip(replace ? 1 : 0)) Api.Post("http://" + host + "/api/v1/addToQueue", Archive.VolumioItem(t));
+                foreach (var t in tracks.Skip(replace ? 1 : 0)) Api.Post("http://" + host + "/api/v1/addToQueue", Archive.VolumioItem(t, host));
                 return tracks.Count + " tracce mandate a Volumio.";
             }).ContinueWith(t => { info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -1013,10 +1024,13 @@ namespace VolumioTelecomando
             if (it.ContainsKey("ia_track"))
             {
                 info.Text = queue ? "Metto in coda..." : "Faccio partire su Volumio...";
-                var vi = Archive.VolumioItem(it);
-                Task.Run(() => queue
-                    ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
-                    : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } }))
+                Task.Run(() =>
+                {
+                    var vi = Archive.VolumioItem(it, host0);
+                    return queue
+                        ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
+                        : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } });
+                })
                 .ContinueWith(t =>
                 {
                     info.Text = t.Result == null ? "Volumio non ha accettato il comando." : (queue ? "Aggiunto alla coda." : "In riproduzione su Volumio.");
@@ -1098,7 +1112,7 @@ namespace VolumioTelecomando
         }
 
         // Tracce di un album, nel formato migliore disponibile (FLAC, poi MP3)
-        public static List<Dictionary<string, object>> Tracks(string id)
+        public static List<Dictionary<string, object>> Tracks(string id, bool preferMp3 = false)
         {
             var j = Api.Parse(Api.Get("https://archive.org/metadata/" + Uri.EscapeDataString(id), 20000));
             var outp = new List<Dictionary<string, object>>();
@@ -1109,6 +1123,9 @@ namespace VolumioTelecomando
             var list = files.Cast<object>().OfType<Dictionary<string, object>>().Where(f => Rank(Api.Str(f, "format")) > 0).ToList();
             if (list.Count == 0) return outp;
             int best = list.Max(f => Rank(Api.Str(f, "format")));
+            // MP3 se richiesto (file piu' leggeri, suonano fluidi anche con una rete lenta)
+            if (preferMp3 && list.Any(f => Rank(Api.Str(f, "format")) == 3)) best = 3;
+            else if (preferMp3 && list.Any(f => Rank(Api.Str(f, "format")) == 2)) best = 2;
             foreach (var f in list.Where(f => Rank(Api.Str(f, "format")) == best)
                                   .OrderBy(f => { int n; return int.TryParse(Api.Str(f, "track").Split('/')[0], out n) ? n : 9999; })
                                   .ThenBy(f => Api.Str(f, "name")))
@@ -1120,6 +1137,8 @@ namespace VolumioTelecomando
                 var fmt = best == 4 ? "FLAC" : best == 1 ? "OGG" : "MP3";
                 outp.Add(new Dictionary<string, object> {
                     { "ia_track", url },
+                    { "ia_id", id },
+                    { "ia_name", name },
                     { "title", title },
                     { "artist", Api.Str(f, "creator") != "" ? Api.Str(f, "creator") : Api.Str(f, "artist") != "" ? Api.Str(f, "artist") : creator },
                     { "album", album },
@@ -1130,17 +1149,69 @@ namespace VolumioTelecomando
             return outp;
         }
 
-        // Elemento da mandare a Volumio: un flusso http che MPD suona direttamente
-        public static Dictionary<string, object> VolumioItem(Dictionary<string, object> t)
+        static bool? hasTube;
+        static string tubeHost;
+
+        // Monster Tube e' installato su questo Volumio? (sa suonare bene i file di Internet Archive)
+        public static bool HasMonsterTube(string host)
         {
+            if (hasTube.HasValue && tubeHost == host) return hasTube.Value;
+            var r = Api.Get("http://" + host + "/api/v1/browse", 6000);
+            tubeHost = host;
+            hasTube = r != null && r.Contains("ytsemplice");
+            return hasTube.Value;
+        }
+
+        // Segue i reindirizzamenti di archive.org e restituisce l'indirizzo finale del file
+        static string FinalUrl(string url)
+        {
+            try
+            {
+                var rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.Method = "HEAD";
+                rq.AllowAutoRedirect = true;
+                rq.Timeout = 10000;
+                rq.UserAgent = "VolumioTelecomando-Windows";
+                using (var rs = (HttpWebResponse)rq.GetResponse()) return rs.ResponseUri.ToString();
+            }
+            catch { return url; }
+        }
+
+        // Elemento da mandare a Volumio
+        public static Dictionary<string, object> VolumioItem(Dictionary<string, object> t, string host)
+        {
+            if (HasMonsterTube(host))
+            {
+                return new Dictionary<string, object> {
+                    { "service", "youtube_semplice" },
+                    { "type", "song" },
+                    { "uri", "ytsemplice/iafile/" + Api.Str(t, "ia_id") + "/" + Uri.EscapeDataString(Api.Str(t, "ia_name")) },
+                    { "title", Api.Str(t, "title") },
+                    { "artist", Api.Str(t, "artist") },
+                    { "album", Api.Str(t, "album") },
+                    { "albumart", Api.Str(t, "albumart") }
+                };
+            }
+            var direct = FinalUrl(Api.Str(t, "ia_track"));
             return new Dictionary<string, object> {
                 { "service", "webradio" },
                 { "type", "webradio" },
-                { "uri", Api.Str(t, "ia_track") },
+                { "uri", direct },
                 { "title", Api.Str(t, "title") + " · " + Api.Str(t, "artist") },
                 { "name", Api.Str(t, "title") + " · " + Api.Str(t, "artist") },
                 { "albumart", Api.Str(t, "albumart") }
             };
+        }
+    }
+
+    // Preferenza di qualita' per Internet Archive (ricordata tra un avvio e l'altro)
+    static class IaPrefs
+    {
+        static readonly string FileP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VolumioTelecomando", "ia-mp3.txt");
+        public static bool PreferMp3
+        {
+            get { try { return File.Exists(FileP); } catch { return false; } }
+            set { try { Directory.CreateDirectory(Path.GetDirectoryName(FileP)); if (value) File.WriteAllText(FileP, "1"); else if (File.Exists(FileP)) File.Delete(FileP); } catch { } }
         }
     }
 
