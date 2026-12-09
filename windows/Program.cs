@@ -798,6 +798,7 @@ namespace VolumioTelecomando
         readonly Label info = new Label();
         readonly ComboBox source = new ComboBox();
         readonly ComboBox iaQuality = new ComboBox();
+        readonly CheckBox useBuffer = new CheckBox();
         readonly Stack<string> history = new Stack<string>();
         List<Dictionary<string, object>> lastLists = new List<Dictionary<string, object>>();
 
@@ -841,11 +842,17 @@ namespace VolumioTelecomando
                 if (history.Count > 0 && history.Peek().StartsWith("iaalb:")) { var w = history.Pop(); Load_(w); }
             };
 
-            info.SetBounds(12, 74, 596, 22);
+            useBuffer.Text = "Buffer sul PC per Internet Archive (musica fluida; tieni aperto il programma)";
+            useBuffer.ForeColor = Color.White;
+            useBuffer.Checked = IaPrefs.UseBuffer;
+            useBuffer.SetBounds(12, 76, 596, 22);
+            useBuffer.CheckedChanged += (s, e) => IaPrefs.UseBuffer = useBuffer.Checked;
+
+            info.SetBounds(12, 100, 596, 22);
             info.ForeColor = MainForm.DIM;
             info.Text = "Scrivi un artista o un brano e premi Invio. Doppio clic = suona subito, tasto destro = metti in coda.";
 
-            list.SetBounds(12, 100, 596, 448);
+            list.SetBounds(12, 126, 596, 422);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             list.View = View.Details;
             list.FullRowSelect = true;
@@ -871,7 +878,7 @@ namespace VolumioTelecomando
             });
             list.ContextMenuStrip = ctx;
 
-            Controls.AddRange(new Control[] { box, go, back, source, iaQuality, info, list });
+            Controls.AddRange(new Control[] { box, go, back, source, iaQuality, useBuffer, info, list });
             Shown += (s, e) => box.Focus();
         }
 
@@ -949,9 +956,20 @@ namespace VolumioTelecomando
             {
                 var tracks = Archive.Tracks(id, IaPrefs.PreferMp3);
                 if (tracks.Count == 0) return "Questo album non ha file audio scaricabili.";
-                if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", Archive.VolumioItem(tracks[0], host) } }) == null)
+                var firstItem = Archive.VolumioItem(tracks[0], host);
+                var fu = Api.Str(firstItem, "uri");
+                if (fu.Contains(":" + BufferServer.Port + "/b/"))
+                    BufferServer.Prefill(fu, p => BeginInvoke(new Action(() => info.Text = "Riempio il buffer... " + p + "%")));
+                if (replace && Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", firstItem } }) == null)
                     return "Volumio non ha accettato il comando.";
-                foreach (var t in tracks.Skip(replace ? 1 : 0)) Api.Post("http://" + host + "/api/v1/addToQueue", Archive.VolumioItem(t, host));
+                var rest = new List<string> { fu };
+                foreach (var t in tracks.Skip(replace ? 1 : 0))
+                {
+                    var vi = Archive.VolumioItem(t, host);
+                    rest.Add(Api.Str(vi, "uri"));
+                    Api.Post("http://" + host + "/api/v1/addToQueue", vi);
+                }
+                BufferServer.WarmUp(rest);
                 return tracks.Count + " tracce mandate a Volumio.";
             }).ContinueWith(t => { info.Text = t.Result; main.Refresh_(); }, TaskScheduler.FromCurrentSynchronizationContext());
         }
@@ -1027,6 +1045,9 @@ namespace VolumioTelecomando
                 Task.Run(() =>
                 {
                     var vi = Archive.VolumioItem(it, host0);
+                    var u = Api.Str(vi, "uri");
+                    if (!queue && u.Contains(":" + BufferServer.Port + "/b/"))
+                        BufferServer.Prefill(u, p => BeginInvoke(new Action(() => info.Text = "Riempio il buffer... " + p + "%")));
                     return queue
                         ? Api.Post("http://" + host0 + "/api/v1/addToQueue", vi)
                         : Api.Post("http://" + host0 + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", vi } });
@@ -1180,6 +1201,21 @@ namespace VolumioTelecomando
         // Elemento da mandare a Volumio
         public static Dictionary<string, object> VolumioItem(Dictionary<string, object> t, string host)
         {
+            if (IaPrefs.UseBuffer)
+            {
+                var pc = BufferServer.LocalIpToward(host);
+                if (pc != null)
+                {
+                    return new Dictionary<string, object> {
+                        { "service", "webradio" },
+                        { "type", "webradio" },
+                        { "uri", BufferServer.Register(Api.Str(t, "ia_track"), pc) },
+                        { "title", Api.Str(t, "title") + " · " + Api.Str(t, "artist") },
+                        { "name", Api.Str(t, "title") + " · " + Api.Str(t, "artist") },
+                        { "albumart", Api.Str(t, "albumart") }
+                    };
+                }
+            }
             if (HasMonsterTube(host))
             {
                 return new Dictionary<string, object> {
@@ -1204,10 +1240,246 @@ namespace VolumioTelecomando
         }
     }
 
+    // ------------------------------------------------------------------
+    // Buffer: il PC scarica il file da Internet Archive e lo passa a Volumio
+    // dalla rete di casa (veloce), cosi' la musica non va a pezzi.
+    // ------------------------------------------------------------------
+    static class BufferServer
+    {
+        public const int Port = 8765;
+        static TcpListener listener;
+        static readonly string CacheDir = Path.Combine(Path.GetTempPath(), "VolumioTelecomando", "buffer");
+        static readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>();
+
+        class Entry
+        {
+            public string Url, File_, Mime;
+            public long Total = -1, Done;
+            public bool Started, Finished, Failed;
+            public readonly object Lock = new object();
+        }
+
+        public static void Start()
+        {
+            if (listener != null) return;
+            try { Directory.CreateDirectory(CacheDir); CleanOld(); } catch { }
+            listener = new TcpListener(IPAddress.Any, Port);
+            listener.Start();
+            new Thread(() =>
+            {
+                while (true)
+                {
+                    try { var c = listener.AcceptTcpClient(); ThreadPool.QueueUserWorkItem(_ => Serve(c)); }
+                    catch { Thread.Sleep(200); }
+                }
+            }) { IsBackground = true }.Start();
+        }
+
+        static void CleanOld()
+        {
+            foreach (var f in Directory.GetFiles(CacheDir))
+                try { if (File.GetLastWriteTime(f) < DateTime.Now.AddHours(-12)) File.Delete(f); } catch { }
+        }
+
+        static string Key(string url)
+        {
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+                return BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(url))).Replace("-", "").Substring(0, 16).ToLower();
+        }
+
+        // Registra un file e restituisce l'indirizzo da dare a Volumio
+        public static string Register(string url, string pcIp)
+        {
+            Start();
+            var ext = url.ToLowerInvariant().Contains(".flac") ? ".flac" : url.ToLowerInvariant().Contains(".ogg") ? ".ogg" : ".mp3";
+            var k = Key(url) + ext;
+            lock (entries)
+                if (!entries.ContainsKey(k))
+                    entries[k] = new Entry { Url = url, File_ = Path.Combine(CacheDir, k), Mime = ext == ".flac" ? "audio/flac" : ext == ".ogg" ? "audio/ogg" : "audio/mpeg" };
+            return "http://" + pcIp + ":" + Port + "/b/" + k;
+        }
+
+        static Entry Get(string k) { lock (entries) { Entry e; return entries.TryGetValue(k, out e) ? e : null; } }
+
+        static void EnsureDownload(Entry e)
+        {
+            lock (e.Lock) { if (e.Started) return; e.Started = true; }
+            new Thread(() =>
+            {
+                try
+                {
+                    var rq = (HttpWebRequest)WebRequest.Create(e.Url);
+                    rq.UserAgent = "VolumioTelecomando-Windows";
+                    rq.Timeout = 30000;
+                    rq.ReadWriteTimeout = 60000;
+                    using (var rs = rq.GetResponse())
+                    using (var src = rs.GetResponseStream())
+                    using (var dst = new FileStream(e.File_, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                    {
+                        lock (e.Lock) e.Total = rs.ContentLength;
+                        var buf = new byte[65536];
+                        int n;
+                        while ((n = src.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            dst.Write(buf, 0, n);
+                            dst.Flush();
+                            lock (e.Lock) { e.Done += n; Monitor.PulseAll(e.Lock); }
+                        }
+                    }
+                    lock (e.Lock) { e.Finished = true; if (e.Total < 0) e.Total = e.Done; Monitor.PulseAll(e.Lock); }
+                }
+                catch { lock (e.Lock) { e.Failed = true; Monitor.PulseAll(e.Lock); } }
+            }) { IsBackground = true }.Start();
+        }
+
+        // Scarica e aspetta il "pieno" del buffer; avanzamento 0..100 per la finestra
+        public static bool Prefill(string localUrl, Action<int> progress)
+        {
+            var k = localUrl.Substring(localUrl.LastIndexOf('/') + 1);
+            var e = Get(k);
+            if (e == null) return false;
+            EnsureDownload(e);
+            var until = DateTime.Now.AddSeconds(60);
+            while (DateTime.Now < until)
+            {
+                long total, done; bool fin, fail;
+                lock (e.Lock) { total = e.Total; done = e.Done; fin = e.Finished; fail = e.Failed; }
+                if (fail) return false;
+                // pieno: 4 MB o il 20% del file (il primo dei due), oppure file finito
+                long need = total > 0 ? Math.Min(4L * 1024 * 1024, total / 5) : 4L * 1024 * 1024;
+                progress?.Invoke(need > 0 ? (int)Math.Min(100, done * 100 / need) : 100);
+                if (fin || done >= need) return true;
+                Thread.Sleep(250);
+            }
+            return true;
+        }
+
+        // Scarica per intero (in ordine) i file indicati: le tracce successive saranno gia' pronte
+        public static void WarmUp(IEnumerable<string> localUrls)
+        {
+            var list = localUrls.Where(u => u.Contains(":" + Port + "/b/")).ToList();
+            new Thread(() =>
+            {
+                foreach (var u in list)
+                {
+                    var e = Get(u.Substring(u.LastIndexOf('/') + 1));
+                    if (e == null) continue;
+                    EnsureDownload(e);
+                    lock (e.Lock) while (!e.Finished && !e.Failed) Monitor.Wait(e.Lock, 1000);
+                }
+            }) { IsBackground = true }.Start();
+        }
+
+        static void Serve(TcpClient c)
+        {
+            using (c)
+            {
+                try
+                {
+                    c.NoDelay = true;
+                    var ns = c.GetStream();
+                    var reader = new StreamReader(ns, Encoding.ASCII);
+                    var first = reader.ReadLine() ?? "";
+                    string line; long from = 0, to = -1;
+                    while (!string.IsNullOrEmpty(line = reader.ReadLine()))
+                    {
+                        if (line.StartsWith("Range:", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var r = line.Substring(6).Trim().Replace("bytes=", "").Split('-');
+                            long.TryParse(r[0], out from);
+                            if (r.Length > 1 && r[1] != "") long.TryParse(r[1], out to);
+                        }
+                    }
+                    var parts = first.Split(' ');
+                    bool head = parts.Length > 0 && parts[0] == "HEAD";
+                    var path = parts.Length > 1 ? parts[1] : "";
+                    var e = path.StartsWith("/b/") ? Get(path.Substring(3)) : null;
+                    if (e == null) { Write(ns, "HTTP/1.1 404 Not Found
+Content-Length: 0
+Connection: close
+
+"); return; }
+                    EnsureDownload(e);
+                    // aspetta di conoscere la lunghezza totale
+                    lock (e.Lock) while (e.Total < 0 && !e.Failed && !e.Finished) Monitor.Wait(e.Lock, 500);
+                    long total; lock (e.Lock) total = e.Total;
+                    if (total <= 0) { Write(ns, "HTTP/1.1 502 Bad Gateway
+Content-Length: 0
+Connection: close
+
+"); return; }
+                    if (to < 0 || to >= total) to = total - 1;
+                    bool partial = from > 0 || to < total - 1;
+                    var hdr = (partial ? "HTTP/1.1 206 Partial Content
+" : "HTTP/1.1 200 OK
+") +
+                              "Content-Type: " + e.Mime + "
+Accept-Ranges: bytes
+Content-Length: " + (to - from + 1) + "
+" +
+                              (partial ? "Content-Range: bytes " + from + "-" + to + "/" + total + "
+" : "") +
+                              "Connection: close
+
+";
+                    Write(ns, hdr);
+                    if (head) return;
+                    using (var fs = new FileStream(e.File_, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    {
+                        var buf = new byte[65536];
+                        long pos = from;
+                        while (pos <= to)
+                        {
+                            long avail;
+                            lock (e.Lock)
+                            {
+                                while (e.Done <= pos && !e.Finished && !e.Failed) Monitor.Wait(e.Lock, 1000);
+                                if (e.Failed && e.Done <= pos) return;
+                                avail = e.Done;
+                            }
+                            fs.Position = pos;
+                            int want = (int)Math.Min(buf.Length, Math.Min(avail, to + 1) - pos);
+                            if (want <= 0) continue;
+                            int n = fs.Read(buf, 0, want);
+                            if (n <= 0) { Thread.Sleep(50); continue; }
+                            ns.Write(buf, 0, n);
+                            pos += n;
+                        }
+                    }
+                }
+                catch { }
+            }
+        }
+
+        static void Write(Stream s, string text) { var b = Encoding.ASCII.GetBytes(text); s.Write(b, 0, b.Length); }
+
+        // Indirizzo del PC che Volumio puo' raggiungere (la scheda di rete verso Volumio)
+        public static string LocalIpToward(string host)
+        {
+            try
+            {
+                var ip = Dns.GetHostAddresses(host).First(a => a.AddressFamily == AddressFamily.InterNetwork);
+                using (var u = new UdpClient())
+                {
+                    u.Connect(ip, 80);
+                    return ((IPEndPoint)u.Client.LocalEndPoint).Address.ToString();
+                }
+            }
+            catch { return null; }
+        }
+    }
+
     // Preferenza di qualita' per Internet Archive (ricordata tra un avvio e l'altro)
     static class IaPrefs
     {
         static readonly string FileP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VolumioTelecomando", "ia-mp3.txt");
+        static readonly string NoBufP = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "VolumioTelecomando", "no-buffer.txt");
+        public static bool UseBuffer
+        {
+            get { try { return !File.Exists(NoBufP); } catch { return true; } }
+            set { try { Directory.CreateDirectory(Path.GetDirectoryName(NoBufP)); if (!value) File.WriteAllText(NoBufP, "1"); else if (File.Exists(NoBufP)) File.Delete(NoBufP); } catch { } }
+        }
+
         public static bool PreferMp3
         {
             get { try { return File.Exists(FileP); } catch { return false; } }
