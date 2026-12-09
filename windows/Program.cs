@@ -132,25 +132,27 @@ namespace VolumioTelecomando
     // ------------------------------------------------------------------
     // Pulsante tondo disegnato
     // ------------------------------------------------------------------
-    class RoundButton : Button
+    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute }
+
+    // Tasto tondo con il simbolo disegnato a mano (niente emoji di Windows)
+    class RoundButton : Control
     {
         public Color Fill = Color.FromArgb(44, 40, 62);
         public Color FillHover = Color.FromArgb(62, 56, 88);
+        Glyph glyph;
         bool hover, down;
 
-        public RoundButton(string text, int size, float font)
+        public RoundButton(Glyph g, int size)
         {
-            Text = text;
+            glyph = g;
             Size = new Size(size, size);
-            FlatStyle = FlatStyle.Flat;
-            FlatAppearance.BorderSize = 0;
-            ForeColor = Color.White;
-            BackColor = Color.Transparent;
-            Font = new Font("Segoe UI Symbol", font, FontStyle.Regular);
             Cursor = Cursors.Hand;
             TabStop = false;
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.StandardClick, true);
+            BackColor = Color.Transparent;
         }
+
+        public Glyph Glyph { get { return glyph; } set { if (glyph != value) { glyph = value; Invalidate(); } } }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
@@ -161,10 +163,53 @@ namespace VolumioTelecomando
         {
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            int pad = down ? 4 : 1;
-            var r = new Rectangle(pad, pad, Width - 2 * pad - 1, Height - 2 * pad - 1);
+            int pad = down ? 3 : 1;
+            var r = new RectangleF(pad, pad, Width - 2 * pad - 1, Height - 2 * pad - 1);
             using (var b = new SolidBrush(Color.FromArgb(hover ? 235 : 205, hover ? FillHover : Fill))) g.FillEllipse(b, r);
-            TextRenderer.DrawText(g, Text, Font, r, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+
+            float cx = Width / 2f, cy = Height / 2f, u = Width / 10f; // unita' di misura del simbolo
+            using (var w = new SolidBrush(Color.White))
+            using (var pen = new Pen(Color.White, Math.Max(2f, u * 0.7f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+            {
+                switch (glyph)
+                {
+                    case Glyph.Play:
+                        g.FillPolygon(w, new[] { new PointF(cx - 1.4f * u, cy - 2.2f * u), new PointF(cx - 1.4f * u, cy + 2.2f * u), new PointF(cx + 2.4f * u, cy) });
+                        break;
+                    case Glyph.Pause:
+                        g.FillRectangle(w, cx - 1.9f * u, cy - 2f * u, 1.3f * u, 4f * u);
+                        g.FillRectangle(w, cx + 0.6f * u, cy - 2f * u, 1.3f * u, 4f * u);
+                        break;
+                    case Glyph.Next:
+                        g.FillPolygon(w, new[] { new PointF(cx - 2f * u, cy - 1.8f * u), new PointF(cx - 2f * u, cy + 1.8f * u), new PointF(cx + 0.9f * u, cy) });
+                        g.FillRectangle(w, cx + 1f * u, cy - 1.8f * u, 0.9f * u, 3.6f * u);
+                        break;
+                    case Glyph.Prev:
+                        g.FillPolygon(w, new[] { new PointF(cx + 2f * u, cy - 1.8f * u), new PointF(cx + 2f * u, cy + 1.8f * u), new PointF(cx - 0.9f * u, cy) });
+                        g.FillRectangle(w, cx - 1.9f * u, cy - 1.8f * u, 0.9f * u, 3.6f * u);
+                        break;
+                    case Glyph.Stop:
+                        g.FillRectangle(w, cx - 1.5f * u, cy - 1.5f * u, 3f * u, 3f * u);
+                        break;
+                    case Glyph.Minus:
+                        g.DrawLine(pen, cx - 1.8f * u, cy, cx + 1.8f * u, cy);
+                        break;
+                    case Glyph.Plus:
+                        g.DrawLine(pen, cx - 1.8f * u, cy, cx + 1.8f * u, cy);
+                        g.DrawLine(pen, cx, cy - 1.8f * u, cx, cy + 1.8f * u);
+                        break;
+                    case Glyph.Mute:
+                        g.FillPolygon(w, new[] {
+                            new PointF(cx - 2.4f * u, cy - 0.8f * u), new PointF(cx - 1.4f * u, cy - 0.8f * u), new PointF(cx + 0.1f * u, cy - 2f * u),
+                            new PointF(cx + 0.1f * u, cy + 2f * u), new PointF(cx - 1.4f * u, cy + 0.8f * u), new PointF(cx - 2.4f * u, cy + 0.8f * u) });
+                        using (var thin = new Pen(Color.White, Math.Max(1.6f, u * 0.5f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        {
+                            g.DrawLine(thin, cx + 0.9f * u, cy - 1f * u, cx + 2.6f * u, cy + 1f * u);
+                            g.DrawLine(thin, cx + 0.9f * u, cy + 1f * u, cx + 2.6f * u, cy - 1f * u);
+                        }
+                        break;
+                }
+            }
         }
     }
 
@@ -323,9 +368,9 @@ namespace VolumioTelecomando
             Lbl(quality, y, 9f, FontStyle.Bold, ACCENT, 20); y += 30;
 
             // Tasti principali
-            var prev = new RoundButton("⏮", 64, 18f);
-            playBtn = new RoundButton("▶", 84, 24f) { Fill = ACCENT, FillHover = Color.FromArgb(70, 225, 145) };
-            var next = new RoundButton("⏭", 64, 18f);
+            var prev = new RoundButton(Glyph.Prev, 64);
+            playBtn = new RoundButton(Glyph.Play, 84) { Fill = ACCENT, FillHover = Color.FromArgb(70, 225, 145) };
+            var next = new RoundButton(Glyph.Next, 64);
             prev.Location = new Point(90, y + 10); playBtn.Location = new Point(168, y); next.Location = new Point(266, y + 10);
             prev.Click += (s, e) => Send("prev");
             playBtn.Click += (s, e) => Send("toggle");
@@ -333,10 +378,10 @@ namespace VolumioTelecomando
             Controls.AddRange(new Control[] { prev, playBtn, next });
             y += 96;
 
-            var vDown = new RoundButton("−", 52, 20f);
-            var stop = new RoundButton("■", 52, 15f);
-            muteBtn = new RoundButton("🔇", 52, 15f);
-            var vUp = new RoundButton("+", 52, 20f);
+            var vDown = new RoundButton(Glyph.Minus, 52);
+            var stop = new RoundButton(Glyph.Stop, 52);
+            muteBtn = new RoundButton(Glyph.Mute, 52);
+            var vUp = new RoundButton(Glyph.Plus, 52);
             vDown.Location = new Point(70, y); stop.Location = new Point(150, y); muteBtn.Location = new Point(220, y); vUp.Location = new Point(300, y);
             vol.Attach(vDown, -1);
             vol.Attach(vUp, +1);
@@ -357,7 +402,7 @@ namespace VolumioTelecomando
             y += 46;
 
             // Ricerca
-            var search = new Button { Text = "🔍  Cerca musica (YouTube, Internet Archive...)", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(44, 40, 62), ForeColor = Color.White, Cursor = Cursors.Hand };
+            var search = new Button { Text = "Cerca musica (YouTube, Internet Archive...)", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(44, 40, 62), ForeColor = Color.White, Cursor = Cursors.Hand };
             search.FlatAppearance.BorderSize = 0;
             search.SetBounds(40, y, 340, 38);
             search.Click += (s, e) => new SearchForm(this).Show(this);
@@ -496,7 +541,6 @@ namespace VolumioTelecomando
             MessageBox.Show(this,
                 "Telecomando Volumio per Windows\nVersione " + v.Major + "." + v.Minor +
                 "\n\nAutore: ManuCW (GitHub)\nhttps://github.com/ManuCW/Volumio-Telecomando" +
-                "\n\nVolumio: " + Host +
                 "\n\nTasti: Spazio = play/pausa, ← → = brano, ↑ ↓ = volume, M = muto.\nFunzionano anche i tasti multimediali della tastiera.",
                 "Info");
         }
@@ -533,8 +577,7 @@ namespace VolumioTelecomando
                 artist.Text = string.Join(" · ", new[] { Api.Str(j, "artist"), Api.Str(j, "album") }.Where(x => x != ""));
                 quality.Text = string.Join("   ", new[] { Api.Str(j, "trackType").ToUpper(), Api.Str(j, "samplerate"), Api.Str(j, "bitdepth") }.Where(x => x != ""));
                 status.Text = (st == "play" ? "In riproduzione" : st == "pause" ? "In pausa" : "Fermo") + " · " + host;
-                playBtn.Text = st == "play" ? "⏸" : "▶";
-                playBtn.Invalidate();
+                playBtn.Glyph = st == "play" ? Glyph.Pause : Glyph.Play;
                 Muted = j.ContainsKey("mute") && j["mute"] is bool && (bool)j["mute"];
                 muteBtn.Fill = Muted ? Color.FromArgb(200, 70, 70) : Color.FromArgb(44, 40, 62);
                 muteBtn.Invalidate();
@@ -691,12 +734,12 @@ namespace VolumioTelecomando
             song.BackColor = Color.Transparent;
             Controls.Add(song);
 
-            var prev = new RoundButton("⏮", 40, 12f);
-            play = new RoundButton("▶", 46, 15f) { Fill = MainForm.ACCENT };
-            var next = new RoundButton("⏭", 40, 12f);
-            var down = new RoundButton("−", 40, 15f);
-            var up = new RoundButton("+", 40, 15f);
-            mute = new RoundButton("🔇", 40, 11f);
+            var prev = new RoundButton(Glyph.Prev, 40);
+            play = new RoundButton(Glyph.Play, 46) { Fill = MainForm.ACCENT };
+            var next = new RoundButton(Glyph.Next, 40);
+            var down = new RoundButton(Glyph.Minus, 40);
+            var up = new RoundButton(Glyph.Plus, 40);
+            mute = new RoundButton(Glyph.Mute, 40);
             prev.Location = new Point(10, 34); play.Location = new Point(54, 31); next.Location = new Point(104, 34);
             down.Location = new Point(158, 34); mute.Location = new Point(202, 34); up.Location = new Point(246, 34);
             prev.Click += (s, e) => main.Send("prev");
@@ -737,8 +780,7 @@ namespace VolumioTelecomando
         public void Update_(string title, string status, int v, bool muted)
         {
             song.Text = title;
-            play.Text = status == "play" ? "⏸" : "▶";
-            play.Invalidate();
+            play.Glyph = status == "play" ? Glyph.Pause : Glyph.Play;
             mute.Fill = muted ? Color.FromArgb(200, 70, 70) : Color.FromArgb(44, 40, 62);
             mute.Invalidate();
             if (v >= 0) ShowVolume(v);
@@ -878,14 +920,14 @@ namespace VolumioTelecomando
                     if (!(o is Dictionary<string, object> it)) continue;
                     var type = Api.Str(it, "type");
                     var name = Api.Str(it, "title");
-                    if (type == "folder" || type.Contains("folder") || type == "playlist") name = "📁  " + name;
+                    if (type == "folder" || type.Contains("folder") || type == "playlist") name = "[cartella]  " + name;
                     var row = new ListViewItem(new[] { name, Api.Str(it, "artist"), Api.Str(it, "service") }, g) { Tag = it };
                     list.Items.Add(row);
                     count++;
                 }
             }
             list.EndUpdate();
-            info.Text = count == 0 ? (source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive: attivalo nelle impostazioni di Monster Tube." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda, 📁 = apri";
+            info.Text = count == 0 ? (source.SelectedIndex == 2 ? "Nessun risultato da Internet Archive: attivalo nelle impostazioni di Monster Tube." : "Nessun risultato.") : count + " risultati · doppio clic = suona, tasto destro = in coda, [cartella] = doppio clic per aprire";
         }
 
         void Activate_(bool queue)
