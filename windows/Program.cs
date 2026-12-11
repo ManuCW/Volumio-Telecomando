@@ -132,7 +132,7 @@ namespace VolumioTelecomando
     // ------------------------------------------------------------------
     // Pulsante tondo disegnato
     // ------------------------------------------------------------------
-    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute, Search, Radio }
+    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute, Search, Radio, Back, Home }
 
     // Tasto tondo con il simbolo disegnato a mano (niente emoji di Windows)
     class RoundButton : Control
@@ -207,6 +207,15 @@ namespace VolumioTelecomando
                             g.DrawLine(thin, cx + 0.9f * u, cy - 1f * u, cx + 2.6f * u, cy + 1f * u);
                             g.DrawLine(thin, cx + 0.9f * u, cy + 1f * u, cx + 2.6f * u, cy - 1f * u);
                         }
+                        break;
+                    case Glyph.Back:
+                        g.DrawLine(pen, cx + 1.8f * u, cy, cx - 1.8f * u, cy);
+                        g.DrawLine(pen, cx - 1.8f * u, cy, cx - 0.3f * u, cy - 1.5f * u);
+                        g.DrawLine(pen, cx - 1.8f * u, cy, cx - 0.3f * u, cy + 1.5f * u);
+                        break;
+                    case Glyph.Home:
+                        g.DrawLines(pen, new[] { new PointF(cx - 2.2f * u, cy - 0.2f * u), new PointF(cx, cy - 2.2f * u), new PointF(cx + 2.2f * u, cy - 0.2f * u) });
+                        g.DrawLines(pen, new[] { new PointF(cx - 1.5f * u, cy - 0.8f * u), new PointF(cx - 1.5f * u, cy + 2f * u), new PointF(cx + 1.5f * u, cy + 2f * u), new PointF(cx + 1.5f * u, cy - 0.8f * u) });
                         break;
                     case Glyph.Search:
                         // lente: cerchio e manico
@@ -295,6 +304,49 @@ namespace VolumioTelecomando
             using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
             using (var tb = new SolidBrush(Color.White))
                 g.DrawString(Text, Font, tb, textRect, sf);
+        }
+    }
+
+    // Casella di testo arrotondata con la lente dentro (la TextBox vera sta sopra, senza bordo)
+    class RoundBox : Control
+    {
+        public readonly TextBox Box = new TextBox();
+        public RoundBox()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+            Box.BorderStyle = BorderStyle.None;
+            Box.BackColor = Color.FromArgb(52, 47, 74);
+            Box.ForeColor = Color.White;
+            Box.Font = new Font("Segoe UI", 11f);
+            Controls.Add(Box);
+            Cursor = Cursors.IBeam;
+            Click += (s, e) => Box.Focus();
+        }
+        protected override void OnLayout(LayoutEventArgs e)
+        {
+            base.OnLayout(e);
+            int h = Height;
+            Box.SetBounds(h + 2, (h - Box.PreferredHeight) / 2, Math.Max(20, Width - h - h / 2 - 2), Box.PreferredHeight);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float h = Height - 1, w = Width - 1;
+            using (var path = new GraphicsPath())
+            {
+                path.AddArc(0, 0, h, h, 90, 180);
+                path.AddArc(w - h, 0, h, h, 270, 180);
+                path.CloseFigure();
+                using (var b = new SolidBrush(Box.BackColor)) g.FillPath(b, path);
+            }
+            float cx = h / 2f + 4, cy = h / 2f, u = h / 12f;
+            using (var pen = new Pen(Color.FromArgb(170, 160, 200), Math.Max(1.6f, u * 0.8f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                g.DrawEllipse(pen, cx - 2.4f * u, cy - 2.4f * u, 3.6f * u, 3.6f * u);
+                g.DrawLine(pen, cx + 0.8f * u, cy + 0.8f * u, cx + 2.4f * u, cy + 2.4f * u);
+            }
         }
     }
 
@@ -882,7 +934,8 @@ namespace VolumioTelecomando
     class SearchForm : Form
     {
         readonly MainForm main;
-        readonly TextBox box = new TextBox();
+        readonly RoundBox boxWrap = new RoundBox();
+        TextBox box => boxWrap.Box;
         readonly ListView list = new ListView();
         readonly Label info = new Label();
         readonly ComboBox source = new ComboBox();
@@ -896,7 +949,7 @@ namespace VolumioTelecomando
         public SearchForm(MainForm m)
         {
             main = m;
-            Text = "Cerca musica";
+            Text = "Monster Tube";
             Icon = m.Icon;
             BackColor = MainForm.BG;
             ForeColor = Color.White;
@@ -905,17 +958,17 @@ namespace VolumioTelecomando
             StartPosition = FormStartPosition.CenterParent;
             MinimumSize = new Size(480, 400);
 
-            box.SetBounds(12, 12, 420, 30);
-            box.Font = new Font("Segoe UI", 12f);
-            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
-            var go = new Button { Text = "Cerca", FlatStyle = FlatStyle.Flat, BackColor = MainForm.ACCENT, ForeColor = Color.Black };
-            go.FlatAppearance.BorderSize = 0;
-            go.SetBounds(440, 12, 80, 30);
-            go.Click += (s, e) => DoSearch();
-            var back = new Button { Text = "← Indietro", FlatStyle = FlatStyle.Flat, BackColor = MainForm.CARD, ForeColor = Color.White };
-            back.FlatAppearance.BorderSize = 0;
-            back.SetBounds(526, 12, 82, 30);
+            // barra in alto: indietro tondo, casella arrotondata con la lente, "Cerca" arrotondato
+            var back = new RoundButton(Glyph.Back, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
+            back.Location = new Point(10, 9);
             back.Click += (s, e) => GoBack();
+            boxWrap.SetBounds(52, 10, 444, 34);
+            boxWrap.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
+            var go = new PillButton(Glyph.Search, "Cerca", Color.FromArgb(110, 80, 205), Color.FromArgb(140, 100, 230));
+            go.SetBounds(504, 10, 104, 34);
+            go.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            go.Click += (s, e) => DoSearch();
 
             source.DropDownStyle = ComboBoxStyle.DropDownList;
             source.Items.AddRange(new object[] { "YouTube e Internet Archive", "Solo YouTube", "Solo Internet Archive (prima i FLAC)" });
@@ -971,7 +1024,7 @@ namespace VolumioTelecomando
             });
             list.ContextMenuStrip = ctx;
 
-            Controls.AddRange(new Control[] { box, go, back, source, iaQuality, useBuffer, info, bufBar, list });
+            Controls.AddRange(new Control[] { boxWrap, go, back, source, iaQuality, useBuffer, info, bufBar, list });
             Shown += (s, e) => box.Focus();
         }
 
@@ -1202,7 +1255,8 @@ namespace VolumioTelecomando
         readonly MainForm main;
         readonly ListView list = new ListView();
         readonly Label info = new Label();
-        readonly TextBox filter = new TextBox();
+        readonly RoundBox filterWrap = new RoundBox();
+        TextBox filter => filterWrap.Box;
         readonly Stack<string> history = new Stack<string>();
         List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
 
@@ -1218,17 +1272,15 @@ namespace VolumioTelecomando
             StartPosition = FormStartPosition.CenterParent;
             MinimumSize = new Size(420, 360);
 
-            var back = new Button { Text = "← Indietro", FlatStyle = FlatStyle.Flat, BackColor = MainForm.CARD, ForeColor = Color.White };
-            back.FlatAppearance.BorderSize = 0;
-            back.SetBounds(12, 12, 100, 30);
+            // barra in alto: indietro e inizio tondi, filtro arrotondato con la lente
+            var back = new RoundButton(Glyph.Back, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
+            back.Location = new Point(10, 9);
             back.Click += (s, e) => GoBack();
-            var home = new Button { Text = "Inizio", FlatStyle = FlatStyle.Flat, BackColor = MainForm.CARD, ForeColor = Color.White };
-            home.FlatAppearance.BorderSize = 0;
-            home.SetBounds(118, 12, 80, 30);
+            var home = new RoundButton(Glyph.Home, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
+            home.Location = new Point(52, 9);
             home.Click += (s, e) => { history.Clear(); Load_(ROOT); };
-            filter.SetBounds(206, 14, 342, 28);
-            filter.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            filter.Font = new Font("Segoe UI", 11f);
+            filterWrap.SetBounds(96, 10, 452, 34);
+            filterWrap.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             filter.TextChanged += (s, e) => Fill();
 
             info.SetBounds(12, 48, 536, 22);
@@ -1249,7 +1301,7 @@ namespace VolumioTelecomando
             list.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) Open(); if (e.KeyCode == Keys.Back) GoBack(); };
             list.Resize += (s, e) => { list.Columns[1].Width = Math.Max(120, list.ClientSize.Width - list.Columns[0].Width - 4); };
 
-            Controls.AddRange(new Control[] { back, home, filter, info, list });
+            Controls.AddRange(new Control[] { back, home, filterWrap, info, list });
             Shown += (s, e) => Load_(ROOT);
         }
 
