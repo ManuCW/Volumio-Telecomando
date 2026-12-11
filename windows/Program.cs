@@ -132,7 +132,7 @@ namespace VolumioTelecomando
     // ------------------------------------------------------------------
     // Pulsante tondo disegnato
     // ------------------------------------------------------------------
-    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute }
+    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute, Search, Radio }
 
     // Tasto tondo con il simbolo disegnato a mano (niente emoji di Windows)
     class RoundButton : Control
@@ -206,6 +206,24 @@ namespace VolumioTelecomando
                         {
                             g.DrawLine(thin, cx + 0.9f * u, cy - 1f * u, cx + 2.6f * u, cy + 1f * u);
                             g.DrawLine(thin, cx + 0.9f * u, cy + 1f * u, cx + 2.6f * u, cy - 1f * u);
+                        }
+                        break;
+                    case Glyph.Search:
+                        // lente: cerchio e manico
+                        g.DrawEllipse(pen, cx - 2.1f * u, cy - 2.1f * u, 3.2f * u, 3.2f * u);
+                        g.DrawLine(pen, cx + 0.75f * u, cy + 0.75f * u, cx + 2.2f * u, cy + 2.2f * u);
+                        break;
+                    case Glyph.Radio:
+                        // antenna con le onde, come l'icona di Monster Radio
+                        g.FillEllipse(w, cx - 0.55f * u, cy - 1.7f * u, 1.1f * u, 1.1f * u);
+                        g.FillPolygon(w, new[] { new PointF(cx, cy - 1.0f * u), new PointF(cx - 1.5f * u, cy + 2.4f * u), new PointF(cx - 0.8f * u, cy + 2.4f * u), new PointF(cx, cy + 0.5f * u), new PointF(cx + 0.8f * u, cy + 2.4f * u), new PointF(cx + 1.5f * u, cy + 2.4f * u) });
+                        using (var thin = new Pen(Color.White, Math.Max(1.6f, u * 0.45f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        {
+                            foreach (var rr in new[] { 1.5f, 2.5f })
+                            {
+                                g.DrawArc(thin, cx - rr * u, cy - 1.15f * u - rr * u, 2 * rr * u, 2 * rr * u, -40, 80);
+                                g.DrawArc(thin, cx - rr * u, cy - 1.15f * u - rr * u, 2 * rr * u, 2 * rr * u, 140, 80);
+                            }
                         }
                         break;
                 }
@@ -336,7 +354,7 @@ namespace VolumioTelecomando
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(420, 690);
+            ClientSize = new Size(420, 742);
             KeyPreview = true;
             DoubleBuffered = true;
             BackgroundImageLayout = ImageLayout.None;
@@ -401,19 +419,31 @@ namespace VolumioTelecomando
             Controls.Add(volLabel);
             y += 46;
 
-            // Ricerca
-            var search = new Button { Text = "Cerca musica (YouTube, Internet Archive...)", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(44, 40, 62), ForeColor = Color.White, Cursor = Cursors.Hand };
-            search.FlatAppearance.BorderSize = 0;
-            search.SetBounds(40, y, 340, 38);
+            // Due tasti tondi: cerca musica e Monster Radio, con la scritta sotto
+            var search = new RoundButton(Glyph.Search, 64) { Fill = Color.FromArgb(60, 52, 96), FillHover = Color.FromArgb(84, 74, 130) };
+            search.Location = new Point(110 - 32, y);
             search.Click += (s, e) => new SearchForm(this).Show(this);
+            var radio = new RoundButton(Glyph.Radio, 64) { Fill = Color.FromArgb(205, 90, 20), FillHover = Color.FromArgb(235, 120, 45) };
+            radio.Location = new Point(310 - 32, y);
+            radio.Click += (s, e) => new RadioForm(this).Show(this);
             Controls.Add(search);
-            y += 46;
+            Controls.Add(radio);
+            Caption("Cerca musica", 110, y + 68);
+            Caption("Sintonizza radio", 310, y + 68);
+            y += 98;
 
             Lbl(status, y, 9f, FontStyle.Regular, DIM, 20);
 
             poll.Tick += (s, e) => Refresh_();
             Shown += (s, e) => Start();
             FormClosing += (s, e) => poll.Stop();
+        }
+
+        void Caption(string text, int centerX, int y)
+        {
+            var l = new Label { Text = text, AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.White, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
+            l.SetBounds(centerX - 80, y, 160, 22);
+            Controls.Add(l);
         }
 
         void Lbl(Label l, int y, float size, FontStyle st, Color c, int h)
@@ -1105,6 +1135,133 @@ namespace VolumioTelecomando
     // ------------------------------------------------------------------
     // Internet Archive: ricerca diretta sul sito (non serve nessun plugin)
     // ------------------------------------------------------------------
+    // Sfoglia il plugin Monster Radio di Volumio: cartelle (Consigliate, Hi-Res, Generi, Paesi)
+    // e radio. Doppio clic su una radio = la fa suonare su Volumio.
+    class RadioForm : Form
+    {
+        const string ROOT = "music_service/monster_radio";
+        readonly MainForm main;
+        readonly ListView list = new ListView();
+        readonly Label info = new Label();
+        readonly TextBox filter = new TextBox();
+        readonly Stack<string> history = new Stack<string>();
+        List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
+
+        public RadioForm(MainForm m)
+        {
+            main = m;
+            Text = "Monster Radio";
+            Icon = m.Icon;
+            BackColor = MainForm.BG;
+            ForeColor = Color.White;
+            Font = new Font("Segoe UI", 10f);
+            ClientSize = new Size(560, 540);
+            StartPosition = FormStartPosition.CenterParent;
+            MinimumSize = new Size(420, 360);
+
+            var back = new Button { Text = "← Indietro", FlatStyle = FlatStyle.Flat, BackColor = MainForm.CARD, ForeColor = Color.White };
+            back.FlatAppearance.BorderSize = 0;
+            back.SetBounds(12, 12, 100, 30);
+            back.Click += (s, e) => GoBack();
+            var home = new Button { Text = "Inizio", FlatStyle = FlatStyle.Flat, BackColor = MainForm.CARD, ForeColor = Color.White };
+            home.FlatAppearance.BorderSize = 0;
+            home.SetBounds(118, 12, 80, 30);
+            home.Click += (s, e) => { history.Clear(); Load_(ROOT); };
+            filter.SetBounds(206, 14, 342, 28);
+            filter.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            filter.Font = new Font("Segoe UI", 11f);
+            filter.TextChanged += (s, e) => Fill();
+
+            info.SetBounds(12, 48, 536, 22);
+            info.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            info.ForeColor = MainForm.DIM;
+
+            list.SetBounds(12, 74, 536, 454);
+            list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            list.View = View.Details;
+            list.FullRowSelect = true;
+            list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+            list.BackColor = MainForm.CARD;
+            list.ForeColor = Color.White;
+            list.BorderStyle = BorderStyle.None;
+            list.Columns.Add("Radio", 250);
+            list.Columns.Add("Qualità e genere", 270);
+            list.DoubleClick += (s, e) => Open();
+            list.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) Open(); if (e.KeyCode == Keys.Back) GoBack(); };
+            list.Resize += (s, e) => { list.Columns[1].Width = Math.Max(120, list.ClientSize.Width - list.Columns[0].Width - 4); };
+
+            Controls.AddRange(new Control[] { back, home, filter, info, list });
+            Shown += (s, e) => Load_(ROOT);
+        }
+
+        void GoBack()
+        {
+            if (history.Count > 1) { history.Pop(); Load_(history.Pop()); }
+        }
+
+        void Load_(string uri)
+        {
+            history.Push(uri);
+            filter.Text = "";
+            info.Text = "Carico...";
+            list.Items.Clear();
+            var host = main.Host;
+            Task.Run(() => Api.Get("http://" + host + "/api/v1/browse?uri=" + Uri.EscapeDataString(uri), 15000)).ContinueWith(t =>
+            {
+                items = new List<Dictionary<string, object>>();
+                var j = Api.Parse(t.Result);
+                object nav;
+                string title = "";
+                if (j != null && j.TryGetValue("navigation", out nav) && nav is Dictionary<string, object> n && n.ContainsKey("lists") && n["lists"] is ArrayList al)
+                    foreach (var o in al)
+                        if (o is Dictionary<string, object> l)
+                        {
+                            if (title == "") title = Api.Str(l, "title");
+                            if (l.ContainsKey("items") && l["items"] is ArrayList its)
+                                foreach (var i in its) if (i is Dictionary<string, object> d) items.Add(d);
+                        }
+                if (j == null) { info.Text = "Volumio non risponde, oppure il plugin Monster Radio non è installato o è spento."; return; }
+                info.Text = (title == "" ? "Monster Radio" : title) + " · doppio clic per aprire o ascoltare · scrivi in alto per filtrare";
+                Fill();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+
+        void Fill()
+        {
+            var f = filter.Text.Trim().ToLowerInvariant();
+            list.BeginUpdate();
+            list.Items.Clear();
+            foreach (var d in items)
+            {
+                var t = Api.Str(d, "title");
+                var a = Api.Str(d, "artist");
+                if (f != "" && (t + " " + a).ToLowerInvariant().IndexOf(f) < 0) continue;
+                var folder = Api.Str(d, "type") == "folder";
+                var li = new ListViewItem((folder ? "▸ " : "♪ ") + t) { Tag = d };
+                li.SubItems.Add(a);
+                if (folder) li.ForeColor = Color.FromArgb(255, 170, 90);
+                list.Items.Add(li);
+            }
+            list.EndUpdate();
+        }
+
+        void Open()
+        {
+            if (list.SelectedItems.Count == 0) return;
+            var d = list.SelectedItems[0].Tag as Dictionary<string, object>;
+            if (d == null) return;
+            if (Api.Str(d, "type") == "folder") { Load_(Api.Str(d, "uri")); return; }
+            var host = main.Host;
+            var name = Api.Str(d, "title");
+            info.Text = "Avvio " + name + "...";
+            Task.Run(() => Api.Post("http://" + host + "/api/v1/replaceAndPlay", new Dictionary<string, object> { { "item", d } })).ContinueWith(t =>
+            {
+                info.Text = t.Result == null ? "Volumio non ha accettato il comando." : "In onda: " + name;
+                main.Refresh_();
+            }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
     static class Archive
     {
         static string First(object v)
