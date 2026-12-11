@@ -568,7 +568,7 @@ namespace VolumioTelecomando
             search.Click += (s, e) => new SearchForm(this).Show(this);
             Controls.Add(search);
             y += 46;
-            var radio = new PillButton(Glyph.Radio, "Sintonizza radio (Monster Radio, FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(225, 110, 35), Color.FromArgb(255, 150, 40));
+            var radio = new PillButton(Glyph.Radio, "Monster Radio (sintonizza radio FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(225, 110, 35), Color.FromArgb(255, 150, 40));
             radio.SetBounds(40, y, 340, 38);
             radio.Click += (s, e) => new RadioForm(this).Show(this);
             Controls.Add(radio);
@@ -1321,6 +1321,7 @@ namespace VolumioTelecomando
             list.BorderStyle = BorderStyle.None;
             list.Columns.Add("Radio", 250);
             list.Columns.Add("Qualità e genere", 270);
+            list.SmallImageList = FolderIcons.List;
             list.DoubleClick += (s, e) => Open();
             list.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) Open(); if (e.KeyCode == Keys.Back) GoBack(); };
             list.Resize += (s, e) => { list.Columns[1].Width = Math.Max(120, list.ClientSize.Width - list.Columns[0].Width - 4); };
@@ -1372,7 +1373,9 @@ namespace VolumioTelecomando
                 var a = Api.Str(d, "artist");
                 if (f != "" && (t + " " + a).ToLowerInvariant().IndexOf(f) < 0) continue;
                 var folder = Api.Str(d, "type") == "folder";
-                var li = new ListViewItem((folder ? "▸ " : "♪ ") + t) { Tag = d };
+                var key = FolderIcons.KeyFor(Api.Str(d, "uri"));
+                var li = new ListViewItem((key != null ? "" : folder ? "▸ " : "♪ ") + t) { Tag = d };
+                if (key != null) { li.ImageKey = key; li.Font = new Font(list.Font, FontStyle.Bold); }
                 li.SubItems.Add(a);
                 if (folder) li.ForeColor = Color.FromArgb(255, 170, 90);
                 list.Items.Add(li);
@@ -1394,6 +1397,109 @@ namespace VolumioTelecomando
                 info.Text = t.Result == null ? "Volumio non ha accettato il comando." : "In onda: " + name;
                 main.Refresh_();
             }, TaskScheduler.FromCurrentSynchronizationContext());
+        }
+    }
+
+    // Iconette tonde colorate per le cartelle della pagina iniziale di Monster Radio
+    static class FolderIcons
+    {
+        static ImageList list;
+        public static ImageList List { get { return list ?? (list = Build()); } }
+
+        public static string KeyFor(string uri)
+        {
+            switch (uri)
+            {
+                case "music_service/monster_radio/recommended": return "recommended";
+                case "music_service/monster_radio/top": return "top";
+                case "music_service/monster_radio/hires": return "hires";
+                case "music_service/monster_radio/genres": return "genres";
+                case "music_service/monster_radio/countries": return "countries";
+            }
+            return null;
+        }
+
+        static ImageList Build()
+        {
+            var il = new ImageList { ImageSize = new Size(30, 30), ColorDepth = ColorDepth.Depth32Bit };
+            il.Images.Add("recommended", Draw(Color.FromArgb(240, 100, 150), Star));
+            il.Images.Add("top", Draw(Color.FromArgb(255, 150, 40), Trophy));
+            il.Images.Add("hires", Draw(Color.FromArgb(80, 200, 255), Diamond));
+            il.Images.Add("genres", Draw(Color.FromArgb(200, 120, 255), Note));
+            il.Images.Add("countries", Draw(Color.FromArgb(90, 210, 140), Globe));
+            return il;
+        }
+
+        static readonly Color INK = Color.FromArgb(30, 26, 40);
+
+        static Bitmap Draw(Color fill, Action<Graphics, float, float, float> symbol)
+        {
+            const int S = 30;
+            var bmp = new Bitmap(S, S);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.Clear(Color.Transparent);
+                using (var b = new SolidBrush(fill)) g.FillEllipse(b, 1, 1, S - 2, S - 2);
+                symbol(g, S / 2f, S / 2f, 8.5f);
+            }
+            return bmp;
+        }
+
+        static void Star(Graphics g, float cx, float cy, float r)
+        {
+            var pts = new PointF[10];
+            for (int i = 0; i < 10; i++)
+            {
+                double a = Math.PI / 2 + i * Math.PI / 5;
+                float rr = i % 2 == 0 ? r : r * 0.45f;
+                pts[i] = new PointF(cx + rr * (float)Math.Cos(a), cy - rr * (float)Math.Sin(a));
+            }
+            using (var b = new SolidBrush(INK)) g.FillPolygon(b, pts);
+        }
+
+        static void Trophy(Graphics g, float cx, float cy, float r)
+        {
+            using (var b = new SolidBrush(INK))
+            using (var p = new Pen(INK, r * 0.18f))
+            {
+                g.FillPie(b, cx - 0.8f * r, cy - 0.95f * r, 1.6f * r, 1.4f * r, 0, 180);
+                g.FillRectangle(b, cx - 0.8f * r, cy - 0.95f * r, 1.6f * r, 0.72f * r);
+                g.DrawArc(p, cx - 1.15f * r, cy - 0.85f * r, 0.7f * r, 0.8f * r, 90, 180);
+                g.DrawArc(p, cx + 0.45f * r, cy - 0.85f * r, 0.7f * r, 0.8f * r, -90, 180);
+                g.FillRectangle(b, cx - 0.12f * r, cy + 0.4f * r, 0.24f * r, 0.32f * r);
+                g.FillRectangle(b, cx - 0.5f * r, cy + 0.7f * r, 1f * r, 0.22f * r);
+            }
+        }
+
+        static void Diamond(Graphics g, float cx, float cy, float r)
+        {
+            using (var b = new SolidBrush(INK))
+                g.FillPolygon(b, new[] { new PointF(cx - r, cy - 0.35f * r), new PointF(cx - 0.55f * r, cy - 0.85f * r), new PointF(cx + 0.55f * r, cy - 0.85f * r), new PointF(cx + r, cy - 0.35f * r), new PointF(cx, cy + 0.95f * r) });
+        }
+
+        static void Note(Graphics g, float cx, float cy, float r)
+        {
+            using (var b = new SolidBrush(INK))
+            using (var p = new Pen(INK, r * 0.18f))
+            {
+                g.FillEllipse(b, cx - 0.9f * r, cy + 0.25f * r, 0.8f * r, 0.7f * r);
+                g.FillEllipse(b, cx + 0.3f * r, cy + 0.05f * r, 0.7f * r, 0.7f * r);
+                g.DrawLine(p, cx - 0.17f * r, cy + 0.6f * r, cx - 0.17f * r, cy - 0.8f * r);
+                g.DrawLine(p, cx + 0.93f * r, cy + 0.4f * r, cx + 0.93f * r, cy - 1.0f * r);
+                g.FillPolygon(b, new[] { new PointF(cx - 0.17f * r, cy - 0.8f * r), new PointF(cx + 0.93f * r, cy - 1.05f * r), new PointF(cx + 0.93f * r, cy - 0.7f * r), new PointF(cx - 0.17f * r, cy - 0.45f * r) });
+            }
+        }
+
+        static void Globe(Graphics g, float cx, float cy, float r)
+        {
+            using (var p = new Pen(INK, r * 0.16f))
+            {
+                g.DrawEllipse(p, cx - r, cy - r, 2 * r, 2 * r);
+                g.DrawEllipse(p, cx - 0.45f * r, cy - r, 0.9f * r, 2 * r);
+                g.DrawLine(p, cx - r, cy, cx + r, cy);
+                g.DrawLine(p, cx, cy - r, cx, cy + r);
+            }
         }
     }
 
