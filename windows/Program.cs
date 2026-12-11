@@ -568,7 +568,7 @@ namespace VolumioTelecomando
             search.Click += (s, e) => new SearchForm(this).Show(this);
             Controls.Add(search);
             y += 46;
-            var radio = new PillButton(Glyph.Radio, "Monster Radio (sintonizza radio FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(225, 110, 35), Color.FromArgb(255, 150, 40));
+            var radio = new PillButton(Glyph.Radio, "Monster Radio (Sintonizza radio FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(225, 110, 35), Color.FromArgb(255, 150, 40));
             radio.SetBounds(40, y, 340, 38);
             radio.Click += (s, e) => new RadioForm(this).Show(this);
             Controls.Add(radio);
