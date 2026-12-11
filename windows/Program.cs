@@ -240,16 +240,37 @@ namespace VolumioTelecomando
         }
     }
 
+    // Le icone dei plugin Monster Tube e Monster Radio, per la barra in alto delle finestre
+    static class PluginIcons
+    {
+        const string TUBE = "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";
+        const string RADIO = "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";
+        static Icon Make(string b64)
+        {
+            try
+            {
+                using (var ms = new MemoryStream(Convert.FromBase64String(b64)))
+                using (var bmp = new Bitmap(ms))
+                    return Icon.FromHandle(new Bitmap(bmp, 32, 32).GetHicon());
+            }
+            catch { return null; }
+        }
+        static Icon tube, radio;
+        public static Icon Tube { get { return tube ?? (tube = Make(TUBE)); } }
+        public static Icon Radio { get { return radio ?? (radio = Make(RADIO)); } }
+    }
+
     // Tasto lungo arrotondato con un'iconetta tonda bianca a sinistra
     class PillButton : Control
     {
         readonly Glyph glyph;
-        readonly Color fill, fillHover;
+        readonly Color fill, fillHover, fill2;
         bool hover, down;
 
-        public PillButton(Glyph g, string text, Color fill, Color fillHover)
+        // fill2: secondo colore della sfumatura da sinistra a destra (Empty = tinta unita)
+        public PillButton(Glyph g, string text, Color fill, Color fillHover, Color fill2 = default(Color))
         {
-            glyph = g; Text = text; this.fill = fill; this.fillHover = fillHover;
+            glyph = g; Text = text; this.fill = fill; this.fillHover = fillHover; this.fill2 = fill2;
             Cursor = Cursors.Hand;
             TabStop = false;
             Font = new Font("Segoe UI", 10f, FontStyle.Bold);
@@ -275,7 +296,10 @@ namespace VolumioTelecomando
                 path.AddArc(pad, pad, h, h, 90, 180);
                 path.AddArc(pad + w - h, pad, h, h, 270, 180);
                 path.CloseFigure();
-                using (var b = new SolidBrush(c)) g.FillPath(b, path);
+                if (fill2.IsEmpty)
+                    using (var b = new SolidBrush(c)) g.FillPath(b, path);
+                else
+                    using (var b = new LinearGradientBrush(new RectangleF(pad, pad, w + 1, h + 1), c, hover ? ControlPaint.Light(fill2, 0.2f) : fill2, LinearGradientMode.Horizontal)) g.FillPath(b, path);
             }
             // iconetta: cerchio bianco con il simbolo nel colore del tasto
             float r = h * 0.36f, cx = pad + h / 2f, cy = pad + h / 2f, u = r / 3.2f;
@@ -539,12 +563,12 @@ namespace VolumioTelecomando
             y += 46;
 
             // Due tasti lunghi, uno sopra l'altro, con l'iconetta tonda a sinistra
-            var search = new PillButton(Glyph.Search, "Cerca musica (YouTube, Internet Archive)", Color.FromArgb(60, 52, 96), Color.FromArgb(84, 74, 130));
+            var search = new PillButton(Glyph.Search, "Monster Tube (YouTube, Internet Archive)", Color.FromArgb(215, 30, 30), Color.FromArgb(235, 55, 50), Color.FromArgb(255, 70, 60));
             search.SetBounds(40, y, 340, 38);
             search.Click += (s, e) => new SearchForm(this).Show(this);
             Controls.Add(search);
             y += 46;
-            var radio = new PillButton(Glyph.Radio, "Sintonizza radio (Monster Radio, FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(235, 120, 45));
+            var radio = new PillButton(Glyph.Radio, "Sintonizza radio (Monster Radio, FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(225, 110, 35), Color.FromArgb(255, 150, 40));
             radio.SetBounds(40, y, 340, 38);
             radio.Click += (s, e) => new RadioForm(this).Show(this);
             Controls.Add(radio);
@@ -950,7 +974,7 @@ namespace VolumioTelecomando
         {
             main = m;
             Text = "Monster Tube";
-            Icon = m.Icon;
+            Icon = PluginIcons.Tube ?? m.Icon;
             BackColor = MainForm.BG;
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 10f);
@@ -965,7 +989,7 @@ namespace VolumioTelecomando
             boxWrap.SetBounds(52, 10, 444, 34);
             boxWrap.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
-            var go = new PillButton(Glyph.Search, "Cerca", Color.FromArgb(110, 80, 205), Color.FromArgb(140, 100, 230));
+            var go = new PillButton(Glyph.Search, "Cerca", Color.FromArgb(215, 30, 30), Color.FromArgb(235, 55, 50), Color.FromArgb(255, 70, 60));
             go.SetBounds(504, 10, 104, 34);
             go.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             go.Click += (s, e) => DoSearch();
@@ -1264,7 +1288,7 @@ namespace VolumioTelecomando
         {
             main = m;
             Text = "Monster Radio";
-            Icon = m.Icon;
+            Icon = PluginIcons.Radio ?? m.Icon;
             BackColor = MainForm.BG;
             ForeColor = Color.White;
             Font = new Font("Segoe UI", 10f);
