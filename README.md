@@ -6,7 +6,7 @@ Mostra titolo, artista, album e qualità del brano in riproduzione.
 
 - **Cerca** trova Volumio da solo sulla rete Wi-Fi (oppure scrivi l'indirizzo a mano).
 - Funziona con qualsiasi sorgente di Volumio, plugin compresi (es. Monster Tube).
-- Tasto tondo **Sintonizza radio**: apre le radio in FLAC del plugin **Monster Radio** (Consigliate, Hi-Res, Generi, Paesi) e le fa suonare con un doppio clic. Serve il plugin Monster Radio installato su Volumio.
+- Tasto **Sintonizza radio**: apre le radio in FLAC del plugin **Monster Radio** (Consigliate, Hi-Res, Generi, Paesi) e le fa suonare con un doppio clic. Serve il plugin Monster Radio installato su Volumio.
 - Usa l'API REST di Volumio (`/api/v1/commands`, `/api/v1/getState`): non serve SSH né password.
 
 ## APK

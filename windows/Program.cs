@@ -231,6 +231,73 @@ namespace VolumioTelecomando
         }
     }
 
+    // Tasto lungo arrotondato con un'iconetta tonda bianca a sinistra
+    class PillButton : Control
+    {
+        readonly Glyph glyph;
+        readonly Color fill, fillHover;
+        bool hover, down;
+
+        public PillButton(Glyph g, string text, Color fill, Color fillHover)
+        {
+            glyph = g; Text = text; this.fill = fill; this.fillHover = fillHover;
+            Cursor = Cursors.Hand;
+            TabStop = false;
+            Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.StandardClick, true);
+            BackColor = Color.Transparent;
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            float pad = down ? 2f : 0.5f;
+            float h = Height - 2 * pad - 1, w = Width - 2 * pad - 1;
+            var c = hover ? fillHover : fill;
+            using (var path = new GraphicsPath())
+            {
+                path.AddArc(pad, pad, h, h, 90, 180);
+                path.AddArc(pad + w - h, pad, h, h, 270, 180);
+                path.CloseFigure();
+                using (var b = new SolidBrush(c)) g.FillPath(b, path);
+            }
+            // iconetta: cerchio bianco con il simbolo nel colore del tasto
+            float r = h * 0.36f, cx = pad + h / 2f, cy = pad + h / 2f, u = r / 3.2f;
+            using (var white = new SolidBrush(Color.White)) g.FillEllipse(white, cx - r, cy - r, 2 * r, 2 * r);
+            using (var br = new SolidBrush(c))
+            using (var pen = new Pen(c, Math.Max(1.6f, u * 0.75f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+            {
+                if (glyph == Glyph.Search)
+                {
+                    g.DrawEllipse(pen, cx - 2.0f * u, cy - 2.0f * u, 2.9f * u, 2.9f * u);
+                    g.DrawLine(pen, cx + 0.5f * u, cy + 0.5f * u, cx + 1.9f * u, cy + 1.9f * u);
+                }
+                else
+                {
+                    g.FillEllipse(br, cx - 0.5f * u, cy - 1.9f * u, 1f * u, 1f * u);
+                    g.FillPolygon(br, new[] { new PointF(cx, cy - 1.2f * u), new PointF(cx - 1.4f * u, cy + 2.2f * u), new PointF(cx - 0.7f * u, cy + 2.2f * u), new PointF(cx, cy + 0.4f * u), new PointF(cx + 0.7f * u, cy + 2.2f * u), new PointF(cx + 1.4f * u, cy + 2.2f * u) });
+                    using (var thin = new Pen(c, Math.Max(1.2f, u * 0.4f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        foreach (var rr in new[] { 1.4f, 2.3f })
+                        {
+                            g.DrawArc(thin, cx - rr * u, cy - 1.4f * u - rr * u, 2 * rr * u, 2 * rr * u, -40, 80);
+                            g.DrawArc(thin, cx - rr * u, cy - 1.4f * u - rr * u, 2 * rr * u, 2 * rr * u, 140, 80);
+                        }
+                }
+            }
+            var textRect = new RectangleF(pad + h, pad, w - h - h * 0.3f, h);
+            using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+            using (var tb = new SolidBrush(Color.White))
+                g.DrawString(Text, Font, tb, textRect, sf);
+        }
+    }
+
     // ------------------------------------------------------------------
     // Cursore del volume, trasparente sopra lo sfondo
     // ------------------------------------------------------------------
@@ -354,7 +421,7 @@ namespace VolumioTelecomando
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(420, 742);
+            ClientSize = new Size(420, 736);
             KeyPreview = true;
             DoubleBuffered = true;
             BackgroundImageLayout = ImageLayout.None;
@@ -419,31 +486,23 @@ namespace VolumioTelecomando
             Controls.Add(volLabel);
             y += 46;
 
-            // Due tasti tondi: cerca musica e Monster Radio, con la scritta sotto
-            var search = new RoundButton(Glyph.Search, 64) { Fill = Color.FromArgb(60, 52, 96), FillHover = Color.FromArgb(84, 74, 130) };
-            search.Location = new Point(110 - 32, y);
+            // Due tasti lunghi, uno sopra l'altro, con l'iconetta tonda a sinistra
+            var search = new PillButton(Glyph.Search, "Cerca musica (YouTube, Internet Archive)", Color.FromArgb(60, 52, 96), Color.FromArgb(84, 74, 130));
+            search.SetBounds(40, y, 340, 38);
             search.Click += (s, e) => new SearchForm(this).Show(this);
-            var radio = new RoundButton(Glyph.Radio, 64) { Fill = Color.FromArgb(205, 90, 20), FillHover = Color.FromArgb(235, 120, 45) };
-            radio.Location = new Point(310 - 32, y);
-            radio.Click += (s, e) => new RadioForm(this).Show(this);
             Controls.Add(search);
+            y += 46;
+            var radio = new PillButton(Glyph.Radio, "Sintonizza radio (Monster Radio, FLAC)", Color.FromArgb(205, 90, 20), Color.FromArgb(235, 120, 45));
+            radio.SetBounds(40, y, 340, 38);
+            radio.Click += (s, e) => new RadioForm(this).Show(this);
             Controls.Add(radio);
-            Caption("Cerca musica", 110, y + 68);
-            Caption("Sintonizza radio", 310, y + 68);
-            y += 98;
+            y += 46;
 
             Lbl(status, y, 9f, FontStyle.Regular, DIM, 20);
 
             poll.Tick += (s, e) => Refresh_();
             Shown += (s, e) => Start();
             FormClosing += (s, e) => poll.Stop();
-        }
-
-        void Caption(string text, int centerX, int y)
-        {
-            var l = new Label { Text = text, AutoSize = false, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Color.White, BackColor = Color.Transparent, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold) };
-            l.SetBounds(centerX - 80, y, 160, 22);
-            Controls.Add(l);
         }
 
         void Lbl(Label l, int y, float size, FontStyle st, Color c, int h)
