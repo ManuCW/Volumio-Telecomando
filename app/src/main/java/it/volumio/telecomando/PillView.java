@@ -35,8 +35,8 @@ public class PillView extends View {
         return super.onTouchEvent(e);
     }
 
-    int c1() { return kind == Kind.TUBE ? Color.rgb(215, 30, 30) : Color.rgb(205, 90, 20); }
-    int c2() { return kind == Kind.TUBE ? Color.rgb(255, 70, 60) : Color.rgb(255, 150, 40); }
+    int c1() { return kind == Kind.TUBE ? Color.rgb(30, 160, 90) : Color.rgb(205, 90, 20); }
+    int c2() { return kind == Kind.TUBE ? Color.rgb(90, 210, 130) : Color.rgb(255, 150, 40); }
 
     @Override
     protected void onDraw(Canvas c) {

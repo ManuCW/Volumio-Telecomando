@@ -52,7 +52,7 @@ import java.util.Locale;
 public class BrowseActivity extends Activity {
 
     static final int BG = Color.rgb(24, 20, 34), CARD = Color.rgb(40, 36, 56), FIELD = Color.rgb(52, 47, 74);
-    static final int DIM = Color.rgb(170, 160, 200), ORANGE = Color.rgb(255, 130, 40), RED = Color.rgb(215, 30, 30);
+    static final int DIM = Color.rgb(170, 160, 200), ORANGE = Color.rgb(255, 130, 40), GREEN = Color.rgb(30, 160, 90);
     static final String RADIO_ROOT = "music_service/monster_radio";
     static final int VOICE = 7;
 
@@ -190,6 +190,13 @@ public class BrowseActivity extends Activity {
         adapter = new RowAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((p, v, pos, id) -> open(shown.get(pos)));
+        // tenendo premuto su un album o un brano: riproduci ora, aggiungi alla coda, apri
+        list.setOnItemLongClickListener((p, v, pos, id) -> {
+            JSONObject o = shown.get(pos);
+            if (radio && "folder".equals(o.optString("type"))) return false;
+            actions(o);
+            return true;
+        });
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
 
         // barra in basso: cosa suona su Volumio
@@ -197,13 +204,13 @@ public class BrowseActivity extends Activity {
         pb.setOrientation(LinearLayout.VERTICAL);
         pb.setPadding(dp(16), dp(10), dp(16), dp(10));
         GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-                radio ? new int[]{Color.rgb(205, 90, 20), Color.rgb(255, 150, 40)} : new int[]{Color.rgb(215, 30, 30), Color.rgb(255, 70, 60)});
+                radio ? new int[]{Color.rgb(205, 90, 20), Color.rgb(255, 150, 40)} : new int[]{Color.rgb(30, 160, 90), Color.rgb(90, 210, 130)});
         g.setCornerRadius(dp(20));
         pb.setBackground(g);
         barTitle = text("", 15, Color.WHITE, true);
         barTitle.setSingleLine(true);
         barTitle.setEllipsize(TextUtils.TruncateAt.END);
-        barSub = text("", 12, Color.rgb(255, 235, 215), false);
+        barSub = text("", 12, radio ? Color.rgb(255, 235, 215) : Color.rgb(225, 250, 235), false);
         barSub.setSingleLine(true);
         barSub.setEllipsize(TextUtils.TruncateAt.END);
         pb.addView(barTitle);
@@ -250,7 +257,7 @@ public class BrowseActivity extends Activity {
     void paintChips() {
         for (int i = 0; i < chips.getChildCount(); i++) {
             View v = chips.getChildAt(i);
-            v.setBackground(round(filterSource.equals(v.getTag()) ? RED : FIELD, 16));
+            v.setBackground(round(filterSource.equals(v.getTag()) ? GREEN : FIELD, 16));
         }
     }
 
@@ -394,6 +401,99 @@ public class BrowseActivity extends Activity {
         }).start();
     }
 
+    // pulizia: l'elemento come lo vuole Volumio, senza i campi interni che iniziano con _
+    static JSONObject itemOf(JSONObject o) {
+        JSONObject item = new JSONObject();
+        try {
+            for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
+                String k = it.next();
+                if (!k.startsWith("_")) item.put(k, o.get(k));
+            }
+        } catch (Exception ignored) { }
+        return item;
+    }
+
+    void addToQueue(JSONObject o) {
+        final String name = o.optString("title");
+        info.setText("Aggiungo alla coda: " + name + "...");
+        JSONObject item = itemOf(o);
+        new Thread(() -> {
+            String r = post("http://" + host + "/api/v1/addToQueue", item.toString());
+            ui.post(() -> info.setText(r == null ? "Volumio non ha accettato il comando" : "Aggiunto alla coda: " + name));
+        }).start();
+    }
+
+    // scheda che sale dal basso con le azioni
+    void actions(JSONObject o) {
+        boolean folder = "folder".equals(o.optString("type"));
+        android.app.Dialog d = new android.app.Dialog(this);
+        d.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(14), dp(18), dp(18));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.rgb(36, 32, 52));
+        bg.setCornerRadii(new float[]{dp(22), dp(22), dp(22), dp(22), 0, 0, 0, 0});
+        box.setBackground(bg);
+        View grip = new View(this);
+        grip.setBackground(round(Color.rgb(90, 84, 120), 2));
+        LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(dp(40), dp(4));
+        gl.gravity = Gravity.CENTER_HORIZONTAL;
+        gl.bottomMargin = dp(12);
+        box.addView(grip, gl);
+        TextView t = text(o.optString("title"), 16, Color.WHITE, true);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        box.addView(t);
+        TextView s = text(join(" · ", folder ? "Album" : "Brano", clean(o.optString("artist"))), 12, DIM, false);
+        s.setPadding(0, dp(2), 0, dp(10));
+        box.addView(s);
+        sheetRow(box, d, Color.rgb(100, 180, 255), "▶", "Riproduci ora",
+                folder ? "Svuota la coda e fa partire l'album" : "Svuota la coda e fa partire il brano", () -> open2(o));
+        sheetRow(box, d, GREEN, "+", "Aggiungi alla coda", "Lo mette in fondo, dopo quello che suona", () -> addToQueue(o));
+        if (folder) sheetRow(box, d, Color.rgb(90, 84, 120), "↗", "Apri l'album", "Mostra i brani uno per uno", () -> load(o.optString("uri")));
+        d.setContentView(box);
+        android.view.Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+        }
+        d.show();
+    }
+
+    void sheetRow(LinearLayout box, android.app.Dialog d, int color, String sym, String title, String sub, Runnable run) {
+        LinearLayout r = new LinearLayout(this);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(8), 0, dp(8));
+        TextView c = text(sym, 16, Color.WHITE, true);
+        c.setGravity(Gravity.CENTER);
+        GradientDrawable g = new GradientDrawable();
+        g.setShape(GradientDrawable.OVAL);
+        g.setColor(color);
+        c.setBackground(g);
+        r.addView(c, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        tx.setPadding(dp(14), 0, 0, 0);
+        tx.addView(text(title, 15, Color.WHITE, true));
+        tx.addView(text(sub, 12, DIM, false));
+        r.addView(tx, new LinearLayout.LayoutParams(0, -2, 1f));
+        r.setOnClickListener(v -> { d.dismiss(); run.run(); });
+        box.addView(r);
+    }
+
+    // riproduci subito anche una cartella (un album intero)
+    void open2(JSONObject o) {
+        final String name = o.optString("title");
+        info.setText("Avvio " + name + "...");
+        JSONObject item = itemOf(o);
+        new Thread(() -> {
+            String r = post("http://" + host + "/api/v1/replaceAndPlay", "{\"item\":" + item + "}");
+            ui.post(() -> { info.setText(r == null ? "Volumio non ha accettato il comando" : "In onda su Volumio: " + name); ui.postDelayed(this::poll, 1200); });
+        }).start();
+    }
+
     void command(String cmd) {
         if (host.isEmpty()) return;
         new Thread(() -> { get("http://" + host + "/api/v1/commands/?cmd=" + cmd, 2500, 4000); ui.postDelayed(this::poll, 700); }).start();
@@ -511,7 +611,7 @@ public class BrowseActivity extends Activity {
             row.setPadding(dp(10), dp(10), dp(10), dp(10));
             row.setBackground(round(CARD, 12));
             boolean ia = isIa(o);
-            RowIcon ic = new RowIcon(BrowseActivity.this, folder ? 0 : 1, folder ? (ia ? Color.rgb(60, 140, 220) : Color.rgb(150, 90, 220)) : (ia ? Color.rgb(60, 140, 220) : RED), 0, "");
+            RowIcon ic = new RowIcon(BrowseActivity.this, folder ? 0 : 1, folder ? (ia ? Color.rgb(60, 140, 220) : Color.rgb(150, 90, 220)) : (ia ? Color.rgb(60, 140, 220) : GREEN), 0, "");
             row.addView(ic, new LinearLayout.LayoutParams(dp(38), dp(38)));
             LinearLayout tx = new LinearLayout(BrowseActivity.this);
             tx.setOrientation(LinearLayout.VERTICAL);
