@@ -385,15 +385,23 @@ public class BrowseActivity extends Activity {
         if ("folder".equals(o.optString("type"))) { load(o.optString("uri")); return; }
         final String name = o.optString("title");
         info.setText("Avvio " + name + "...");
-        JSONObject item = new JSONObject();
-        try {
-            for (java.util.Iterator<String> it = o.keys(); it.hasNext(); ) {
-                String k = it.next();
-                if (!k.startsWith("_")) item.put(k, o.get(k));
+        JSONObject item = itemOf(o);
+        // dentro un album: parte dal brano toccato e poi continua con tutti gli altri
+        String body = "{\"item\":" + item + "}";
+        boolean inAlbum = !radio && !history.isEmpty() && !history.peek().startsWith("search:");
+        if (inAlbum) {
+            JSONArray tracks = new JSONArray();
+            int index = 0;
+            for (JSONObject x : all) {
+                if ("folder".equals(x.optString("type"))) continue;
+                if (x == o) index = tracks.length();
+                tracks.put(itemOf(x));
             }
-        } catch (Exception ignored) { }
+            if (tracks.length() > 1) body = "{\"list\":" + tracks + ",\"index\":" + index + ",\"item\":" + item + "}";
+        }
+        final String payload = body;
         new Thread(() -> {
-            String r = post("http://" + host + "/api/v1/replaceAndPlay", "{\"item\":" + item + "}");
+            String r = post("http://" + host + "/api/v1/replaceAndPlay", payload);
             ui.post(() -> {
                 info.setText(r == null ? "Volumio non ha accettato il comando" : "In onda su Volumio: " + name);
                 ui.postDelayed(this::poll, 1200);
@@ -466,13 +474,13 @@ public class BrowseActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, dp(8), 0, dp(8));
-        TextView c = text(sym, 16, Color.WHITE, true);
+        TextView c = text(sym, 11, Color.WHITE, true);
         c.setGravity(Gravity.CENTER);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(color);
         c.setBackground(g);
-        r.addView(c, new LinearLayout.LayoutParams(dp(38), dp(38)));
+        r.addView(c, new LinearLayout.LayoutParams(dp(24), dp(24)));
         LinearLayout tx = new LinearLayout(this);
         tx.setOrientation(LinearLayout.VERTICAL);
         tx.setPadding(dp(14), 0, 0, 0);
@@ -612,7 +620,7 @@ public class BrowseActivity extends Activity {
             row.setBackground(round(CARD, 12));
             boolean ia = isIa(o);
             RowIcon ic = new RowIcon(BrowseActivity.this, folder ? 0 : 1, folder ? (ia ? Color.rgb(60, 140, 220) : Color.rgb(150, 90, 220)) : (ia ? Color.rgb(60, 140, 220) : GREEN), 0, "");
-            row.addView(ic, new LinearLayout.LayoutParams(dp(38), dp(38)));
+            row.addView(ic, new LinearLayout.LayoutParams(dp(20), dp(20)));
             LinearLayout tx = new LinearLayout(BrowseActivity.this);
             tx.setOrientation(LinearLayout.VERTICAL);
             tx.setPadding(dp(12), 0, 0, 0);
