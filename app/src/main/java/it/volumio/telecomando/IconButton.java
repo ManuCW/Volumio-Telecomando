@@ -68,9 +68,9 @@ public class IconButton extends View {
         float cx = w / 2f, cy = h / 2f, r = Math.min(w, h) / 2f - 4;
 
         if (primary) {
-            fill.setShader(new LinearGradient(0, cy - r, 0, cy + r,
-                    pressed ? Color.rgb(40, 170, 130) : Color.rgb(80, 225, 160),
-                    pressed ? Color.rgb(20, 110, 140) : Color.rgb(30, 150, 190), Shader.TileMode.CLAMP));
+            // play: bluette chiaro, sempre
+            fill.setShader(null);
+            fill.setColor(pressed ? Color.rgb(70, 150, 235) : Color.rgb(100, 180, 255));
         } else {
             fill.setShader(new RadialGradient(cx, cy - r * 0.4f, r * 1.4f,
                     pressed ? Color.argb(110, 255, 255, 255) : Color.argb(60, 255, 255, 255),

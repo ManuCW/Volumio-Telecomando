@@ -35,3 +35,8 @@ da aprire con un doppio clic, senza installare niente. Si scarica dalla pagina *
 > Internet Archive invece funziona per tutti, anche senza nessun plugin.
 - **Mini telecomando** sempre in primo piano (menu Finestra).
 - Tasti: Spazio, ← →, ↑ ↓, M e i tasti multimediali della tastiera.
+
+## Novità app Android 1.6
+- Tasti Monster Tube e Monster Radio nella pagina principale, con le loro schermate: ricerca arrotondata, microfono (riconoscimento vocale di Android), elenco delle radio numerato. La musica suona sempre su Volumio.
+- Tasto play bluette, tasti più in alto, volume più compatto.
+- Info con l'autore.

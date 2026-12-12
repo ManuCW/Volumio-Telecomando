@@ -149,8 +149,8 @@ public class MainActivity extends Activity {
         });
         coverView.setClipToOutline(true);
         coverView.setElevation(dp(16));
-        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(dp(230), dp(230));
-        coverLp.topMargin = dp(18);
+        LinearLayout.LayoutParams coverLp = new LinearLayout.LayoutParams(dp(210), dp(210));
+        coverLp.topMargin = dp(10);
         root.addView(coverView, coverLp);
 
         titleView = label(root, 21, Typeface.create("sans-serif-medium", Typeface.NORMAL), Color.WHITE, 20);
@@ -163,20 +163,29 @@ public class MainActivity extends Activity {
         statusView = label(root, 12, Typeface.DEFAULT, Color.argb(140, 255, 255, 255), 2);
         titleView.setText("Telecomando");
 
-        // Spazio elastico: i tasti stanno in basso, comodi per il pollice
-        root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
+        // Tasti subito sotto la scritta della qualità
+        LinearLayout row = buttonRow(root, 14);
+        IconButton prev = iconButton(row, IconButton.Icon.PREV, false, 80, "prev");
+        playButton = iconButton(row, IconButton.Icon.PLAY, true, 112, "toggle");
+        IconButton next = iconButton(row, IconButton.Icon.NEXT, false, 80, "next");
+        // indietro e avanti un po' più lontani dal play
+        ((LinearLayout.LayoutParams) prev.getLayoutParams()).rightMargin = dp(30);
+        ((LinearLayout.LayoutParams) next.getLayoutParams()).leftMargin = dp(30);
 
-        LinearLayout row = buttonRow(root, 8);
-        iconButton(row, IconButton.Icon.PREV, false, 84, "prev");
-        playButton = iconButton(row, IconButton.Icon.PLAY, true, 100, "toggle");
-        iconButton(row, IconButton.Icon.NEXT, false, 84, "next");
-
-        LinearLayout row2 = buttonRow(root, 18);
+        LinearLayout row2 = buttonRow(root, 10);
         volumeButton(row2, IconButton.Icon.VOL_DOWN, -1);
-        iconButton(row2, IconButton.Icon.STOP, false, 72, "stop");
+        IconButton stop = iconButton(row2, IconButton.Icon.STOP, false, 58, "stop");
         volumeButton(row2, IconButton.Icon.VOL_UP, +1);
 
-        volumeView = label(root, 12, Typeface.DEFAULT, Color.argb(140, 255, 255, 255), 10);
+        volumeView = label(root, 12, Typeface.DEFAULT, Color.argb(160, 255, 255, 255), 6);
+
+        // Monster Tube e Monster Radio: due tasti piccoli
+        pill(root, "Monster Tube (YouTube, Internet Archive)", PillView.Kind.TUBE, 16,
+                () -> startActivity(new android.content.Intent(this, BrowseActivity.class).putExtra("mode", "tube")));
+        pill(root, "Monster Radio (Sintonizza radio FLAC)", PillView.Kind.RADIO, 8,
+                () -> startActivity(new android.content.Intent(this, BrowseActivity.class).putExtra("mode", "radio")));
+
+        root.addView(new View(this), new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(frame);
 
@@ -222,6 +231,14 @@ public class MainActivity extends Activity {
         return t;
     }
 
+    private void pill(LinearLayout root, String text, PillView.Kind kind, int topMargin, Runnable onClick) {
+        PillView p = new PillView(this, text, kind);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(250), dp(34));
+        lp.topMargin = dp(topMargin);
+        root.addView(p, lp);
+        p.setOnClickListener(v -> { feedback(v); onClick.run(); });
+    }
+
     private LinearLayout buttonRow(LinearLayout root, int topMargin) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -248,7 +265,7 @@ public class MainActivity extends Activity {
     /** Tasto volume: tocco = +/-2, tenuto premuto = sale/scende con accelerazione dolce. */
     private void volumeButton(LinearLayout row, IconButton.Icon icon, int dir) {
         IconButton b = new IconButton(this, icon, false);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(72), dp(72));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(58), dp(58));
         lp.leftMargin = dp(12);
         lp.rightMargin = dp(12);
         row.addView(b, lp);
@@ -355,7 +372,7 @@ public class MainActivity extends Activity {
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
         new AlertDialog.Builder(this)
                 .setTitle("Telecomando Volumio")
-                .setMessage("Versione " + ver)
+                .setMessage("Versione " + ver + "\n\nAutore: ManuCW (GitHub)\ngithub.com/ManuCW/Volumio-Telecomando")
                 .setPositiveButton("OK", null)
                 .show();
     }
@@ -409,6 +426,11 @@ public class MainActivity extends Activity {
 
     private String host() {
         return prefs.getString("host", "").trim();
+    }
+
+    /** L'indirizzo di Volumio, letto anche dalle schermate Monster Tube e Monster Radio. */
+    static String host(Context c) {
+        return c.getSharedPreferences("impostazioni", MODE_PRIVATE).getString("host", "").trim();
     }
 
     /** Vibrazione breve e, se scelto, un bip a ogni tocco. */
