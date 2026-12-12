@@ -14,6 +14,7 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Reflection;
 using System.Text;
 using System.Threading;
@@ -132,7 +133,7 @@ namespace VolumioTelecomando
     // ------------------------------------------------------------------
     // Pulsante tondo disegnato
     // ------------------------------------------------------------------
-    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute, Search, Radio, Back, Home }
+    enum Glyph { Prev, Next, Play, Pause, Stop, Minus, Plus, Mute, Search, Radio, Back, Home, Mic }
 
     // Tasto tondo con il simbolo disegnato a mano (niente emoji di Windows)
     class RoundButton : Control
@@ -207,6 +208,19 @@ namespace VolumioTelecomando
                             g.DrawLine(thin, cx + 0.9f * u, cy - 1f * u, cx + 2.6f * u, cy + 1f * u);
                             g.DrawLine(thin, cx + 0.9f * u, cy + 1f * u, cx + 2.6f * u, cy - 1f * u);
                         }
+                        break;
+                    case Glyph.Mic:
+                        using (var mp = new GraphicsPath())
+                        {
+                            float mw = 1.7f * u, mh = 3.0f * u, mx = cx - mw / 2, my = cy - 2.3f * u;
+                            mp.AddArc(mx, my, mw, mw, 180, 180);
+                            mp.AddArc(mx, my + mh - mw, mw, mw, 0, 180);
+                            mp.CloseFigure();
+                            g.FillPath(w, mp);
+                        }
+                        g.DrawArc(pen, cx - 1.7f * u, cy - 1.6f * u, 3.4f * u, 3.0f * u, 0, 180);
+                        g.DrawLine(pen, cx, cy + 1.4f * u, cx, cy + 2.4f * u);
+                        g.DrawLine(pen, cx - 1.1f * u, cy + 2.4f * u, cx + 1.1f * u, cy + 2.4f * u);
                         break;
                     case Glyph.Back:
                         g.DrawLine(pen, cx + 1.8f * u, cy, cx - 1.8f * u, cy);
@@ -986,8 +1000,12 @@ namespace VolumioTelecomando
             var back = new RoundButton(Glyph.Back, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
             back.Location = new Point(10, 9);
             back.Click += (s, e) => GoBack();
-            boxWrap.SetBounds(52, 10, 444, 34);
+            boxWrap.SetBounds(52, 10, 402, 34);
             boxWrap.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            var mic = new RoundButton(Glyph.Mic, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
+            mic.Location = new Point(461, 9);
+            mic.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            mic.Click += (s, e) => VoiceTyping.Start(box, mic, info, DoSearch);
             box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
             var go = new PillButton(Glyph.Search, "Cerca", Color.FromArgb(215, 30, 30), Color.FromArgb(235, 55, 50), Color.FromArgb(255, 70, 60));
             go.SetBounds(504, 10, 104, 34);
@@ -1048,7 +1066,7 @@ namespace VolumioTelecomando
             });
             list.ContextMenuStrip = ctx;
 
-            Controls.AddRange(new Control[] { boxWrap, go, back, source, iaQuality, useBuffer, info, bufBar, list });
+            Controls.AddRange(new Control[] { boxWrap, mic, go, back, source, iaQuality, useBuffer, info, bufBar, list });
             Shown += (s, e) => box.Focus();
         }
 
@@ -1281,6 +1299,8 @@ namespace VolumioTelecomando
         readonly Label info = new Label();
         readonly RoundBox filterWrap = new RoundBox();
         TextBox filter => filterWrap.Box;
+        readonly ListHeader header = new ListHeader();
+        static readonly ImageList rowHeight = new ImageList { ImageSize = new Size(1, 22) };
         readonly Stack<string> history = new Stack<string>();
         List<Dictionary<string, object>> items = new List<Dictionary<string, object>>();
 
@@ -1303,19 +1323,30 @@ namespace VolumioTelecomando
             var home = new RoundButton(Glyph.Home, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
             home.Location = new Point(52, 9);
             home.Click += (s, e) => { history.Clear(); Load_(ROOT); };
-            filterWrap.SetBounds(96, 10, 452, 34);
+            filterWrap.SetBounds(96, 10, 410, 34);
             filterWrap.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            var mic = new RoundButton(Glyph.Mic, 36) { Fill = Color.FromArgb(52, 47, 74), FillHover = Color.FromArgb(74, 66, 104) };
+            mic.Location = new Point(513, 9);
+            mic.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            mic.Click += (s, e) => VoiceTyping.Start(filter, mic, info, null);
+            header.SetBounds(12, 74, 536, 30);
+            header.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             filter.TextChanged += (s, e) => Fill();
 
             info.SetBounds(12, 48, 536, 22);
             info.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             info.ForeColor = MainForm.DIM;
 
-            list.SetBounds(12, 74, 536, 454);
+            list.SetBounds(12, 110, 536, 418);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             list.View = View.Details;
             list.FullRowSelect = true;
-            list.HeaderStyle = ColumnHeaderStyle.Nonclickable;
+            list.HeaderStyle = ColumnHeaderStyle.None;
+            list.OwnerDraw = true;
+            list.Font = new Font("Segoe UI", 8.5f);
+            list.DrawColumnHeader += (s, e) => e.DrawDefault = true;
+            list.DrawItem += (s, e) => { };
+            list.DrawSubItem += (s, e) => DrawRow(e);
             list.BackColor = MainForm.CARD;
             list.ForeColor = Color.White;
             list.BorderStyle = BorderStyle.None;
@@ -1324,9 +1355,10 @@ namespace VolumioTelecomando
             list.SmallImageList = FolderIcons.List;
             list.DoubleClick += (s, e) => Open();
             list.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) Open(); if (e.KeyCode == Keys.Back) GoBack(); };
-            list.Resize += (s, e) => { list.Columns[1].Width = Math.Max(120, list.ClientSize.Width - list.Columns[0].Width - 4); };
+            list.Resize += (s, e) => { list.Columns[1].Width = Math.Max(120, list.ClientSize.Width - list.Columns[0].Width - 4); header.Invalidate(); };
+            header.SecondColumnX = () => list.Columns[0].Width;
 
-            Controls.AddRange(new Control[] { back, home, filterWrap, info, list });
+            Controls.AddRange(new Control[] { back, home, filterWrap, mic, info, header, list });
             Shown += (s, e) => Load_(ROOT);
         }
 
@@ -1334,6 +1366,54 @@ namespace VolumioTelecomando
         {
             if (history.Count > 1) { history.Pop(); Load_(history.Pop()); }
         }
+
+        static readonly Font nameFont = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+        static readonly Font numFont = new Font("Segoe UI", 7f, FontStyle.Bold);
+        static readonly Font infoFont = new Font("Segoe UI", 8f);
+        static readonly Font rootFont = new Font("Segoe UI", 10f, FontStyle.Bold);
+
+        // Disegna una riga: cerchietto arancione col numero (radio), iconetta (pagina iniziale)
+        // oppure freccina (generi e paesi)
+        void DrawRow(DrawListViewSubItemEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            var r = e.Bounds;
+            using (var bg = new SolidBrush(e.Item.Selected ? Color.FromArgb(74, 62, 98) : MainForm.CARD)) g.FillRectangle(bg, r);
+            var sf = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+            if (e.ColumnIndex == 1)
+            {
+                using (var b = new SolidBrush(Color.FromArgb(170, 160, 200)))
+                    g.DrawString(e.SubItem.Text, infoFont, b, new RectangleF(r.X + 4, r.Y, r.Width - 8, r.Height), sf);
+                return;
+            }
+            if (e.ColumnIndex != 0) return;
+            float cy = r.Y + r.Height / 2f;
+            if (!string.IsNullOrEmpty(e.Item.ImageKey) && list.SmallImageList == FolderIcons.List)
+            {
+                var img = FolderIcons.List.Images[e.Item.ImageKey];
+                if (img != null) g.DrawImage(img, r.X + 6, (int)(cy - img.Height / 2f));
+                using (var b = new SolidBrush(Color.White))
+                    g.DrawString(e.Item.Text, rootFont, b, new RectangleF(r.X + 44, r.Y, r.Width - 48, r.Height), sf);
+                return;
+            }
+            if (!string.IsNullOrEmpty(e.Item.Name))
+            {
+                const float d = 17f;
+                float cx = r.X + 16;
+                using (var o = new SolidBrush(Color.FromArgb(255, 130, 40))) g.FillEllipse(o, cx - d / 2, cy - d / 2, d, d);
+                using (var w = new SolidBrush(Color.White))
+                using (var c = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    g.DrawString(e.Item.Name, numFont, w, new RectangleF(cx - d / 2 - 2, cy - d / 2, d + 4, d + 1), c);
+                using (var w = new SolidBrush(Color.White))
+                    g.DrawString(e.Item.Text, nameFont, w, new RectangleF(r.X + 32, r.Y, r.Width - 36, r.Height), sf);
+                return;
+            }
+            using (var o = new SolidBrush(Color.FromArgb(255, 170, 90)))
+                g.DrawString("▸  " + e.Item.Text, nameFont, o, new RectangleF(r.X + 10, r.Y, r.Width - 14, r.Height), sf);
+        }
+
 
         void Load_(string uri)
         {
@@ -1367,6 +1447,8 @@ namespace VolumioTelecomando
             var f = filter.Text.Trim().ToLowerInvariant();
             list.BeginUpdate();
             list.Items.Clear();
+            bool root = false;
+            int n = 0;
             foreach (var d in items)
             {
                 var t = Api.Str(d, "title");
@@ -1374,12 +1456,15 @@ namespace VolumioTelecomando
                 if (f != "" && (t + " " + a).ToLowerInvariant().IndexOf(f) < 0) continue;
                 var folder = Api.Str(d, "type") == "folder";
                 var key = FolderIcons.KeyFor(Api.Str(d, "uri"));
-                var li = new ListViewItem((key != null ? "" : folder ? "▸ " : "♪ ") + t) { Tag = d };
-                if (key != null) { li.ImageKey = key; li.Font = new Font(list.Font, FontStyle.Bold); }
+                var li = new ListViewItem(t) { Tag = d };
+                if (key != null) { li.ImageKey = key; root = true; }
+                else if (!folder) li.Name = (++n).ToString();   // numero della radio
                 li.SubItems.Add(a);
-                if (folder) li.ForeColor = Color.FromArgb(255, 170, 90);
                 list.Items.Add(li);
             }
+            // righe alte con le iconette nella pagina iniziale, basse negli elenchi
+            var want = root ? FolderIcons.List : rowHeight;
+            if (list.SmallImageList != want) list.SmallImageList = want;
             list.EndUpdate();
         }
 
@@ -1400,7 +1485,88 @@ namespace VolumioTelecomando
         }
     }
 
+    // Intestazione bianca arrotondata sopra l'elenco delle radio
+    class ListHeader : Control
+    {
+        public Func<int> SecondColumnX = () => 250;
+        public ListHeader()
+        {
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+            Font = new Font("Segoe UI", 9f, FontStyle.Bold);
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float h = Height - 1, w = Width - 1;
+            using (var path = new GraphicsPath())
+            {
+                path.AddArc(0, 0, h, h, 90, 180);
+                path.AddArc(w - h, 0, h, h, 270, 180);
+                path.CloseFigure();
+                using (var b = new SolidBrush(Color.FromArgb(245, 245, 248))) g.FillPath(b, path);
+            }
+            using (var t = new SolidBrush(Color.FromArgb(40, 36, 56)))
+            using (var sf = new StringFormat { LineAlignment = StringAlignment.Center })
+            {
+                g.DrawString("Radio", Font, t, new RectangleF(12, 0, 200, Height), sf);
+                g.DrawString("Qualità e genere", Font, t, new RectangleF(SecondColumnX() + 4, 0, 220, Height), sf);
+            }
+        }
+    }
+
+    // Ricerca vocale: apre la dettatura di Windows (Windows+H) sulla casella di ricerca.
+    // Quando smetti di parlare per un attimo, fa partire la ricerca.
+    static class VoiceTyping
+    {
+        [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        const byte VK_LWIN = 0x5B, VK_H = 0x48;
+        const uint KEYUP = 0x2;
+        static System.Windows.Forms.Timer timer;
+
+        public static void Start(TextBox box, RoundButton mic, Label info, Action onDone)
+        {
+            if (timer != null) { timer.Stop(); timer.Dispose(); timer = null; }
+            var oldFill = Color.FromArgb(52, 47, 74);
+            box.Focus();
+            box.Text = "";
+            mic.Fill = Color.FromArgb(230, 40, 40);
+            mic.Invalidate();
+            var oldInfo = info.Text;
+            var oldColor = info.ForeColor;
+            info.ForeColor = Color.FromArgb(255, 140, 130);
+            info.Text = "Ti ascolto... parla pure. Quando smetti di parlare, la ricerca parte da sola.";
+            keybd_event(VK_LWIN, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_H, 0, 0, UIntPtr.Zero);
+            keybd_event(VK_H, 0, KEYUP, UIntPtr.Zero);
+            keybd_event(VK_LWIN, 0, KEYUP, UIntPtr.Zero);
+
+            var started = DateTime.Now;
+            var lastChange = DateTime.Now;
+            var last = "";
+            var t = new System.Windows.Forms.Timer { Interval = 300 };
+            timer = t;
+            t.Tick += (s, e) =>
+            {
+                if (box.IsDisposed) { t.Stop(); return; }
+                if (box.Text != last) { last = box.Text; lastChange = DateTime.Now; }
+                bool spoke = box.Text.Trim().Length > 0 && (DateTime.Now - lastChange).TotalSeconds > 1.6;
+                bool tooLong = (DateTime.Now - started).TotalSeconds > 25;
+                if (!spoke && !tooLong) return;
+                t.Stop();
+                mic.Fill = oldFill;
+                mic.Invalidate();
+                info.ForeColor = oldColor;
+                info.Text = spoke ? "Cerco: " + box.Text.Trim() : oldInfo;
+                if (spoke && onDone != null) onDone();
+            };
+            t.Start();
+        }
+    }
+
     // Iconette tonde colorate per le cartelle della pagina iniziale di Monster Radio
+
     static class FolderIcons
     {
         static ImageList list;
