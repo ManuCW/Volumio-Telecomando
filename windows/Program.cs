@@ -544,7 +544,7 @@ namespace VolumioTelecomando
 
             // Tasti principali
             var prev = new RoundButton(Glyph.Prev, 64);
-            playBtn = new RoundButton(Glyph.Play, 84) { Fill = ACCENT, FillHover = Color.FromArgb(70, 225, 145) };
+            playBtn = new RoundButton(Glyph.Play, 84) { Fill = Color.FromArgb(100, 180, 255), FillHover = Color.FromArgb(130, 200, 255) };
             var next = new RoundButton(Glyph.Next, 64);
             prev.Location = new Point(90, y + 10); playBtn.Location = new Point(168, y); next.Location = new Point(266, y + 10);
             prev.Click += (s, e) => Send("prev");
@@ -577,7 +577,7 @@ namespace VolumioTelecomando
             y += 46;
 
             // Due tasti lunghi, uno sopra l'altro, con l'iconetta tonda a sinistra
-            var search = new PillButton(Glyph.Search, "Monster Tube (YouTube, Internet Archive)", Color.FromArgb(215, 30, 30), Color.FromArgb(235, 55, 50), Color.FromArgb(255, 70, 60));
+            var search = new PillButton(Glyph.Search, "Monster Tube (YouTube, Internet Archive)", Color.FromArgb(30, 160, 90), Color.FromArgb(50, 185, 110), Color.FromArgb(90, 210, 130));
             search.SetBounds(40, y, 340, 38);
             search.Click += (s, e) => new SearchForm(this).Show(this);
             Controls.Add(search);
@@ -914,7 +914,7 @@ namespace VolumioTelecomando
             Controls.Add(song);
 
             var prev = new RoundButton(Glyph.Prev, 40);
-            play = new RoundButton(Glyph.Play, 46) { Fill = MainForm.ACCENT };
+            play = new RoundButton(Glyph.Play, 46) { Fill = Color.FromArgb(100, 180, 255), FillHover = Color.FromArgb(130, 200, 255) };
             var next = new RoundButton(Glyph.Next, 40);
             var down = new RoundButton(Glyph.Minus, 40);
             var up = new RoundButton(Glyph.Plus, 40);
@@ -1007,7 +1007,7 @@ namespace VolumioTelecomando
             mic.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             mic.Click += (s, e) => VoiceTyping.Start(box, mic, info, DoSearch);
             box.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; DoSearch(); } };
-            var go = new PillButton(Glyph.Search, "Cerca", Color.FromArgb(215, 30, 30), Color.FromArgb(235, 55, 50), Color.FromArgb(255, 70, 60));
+            var go = new PillButton(Glyph.Search, "Cerca", Color.FromArgb(30, 160, 90), Color.FromArgb(50, 185, 110), Color.FromArgb(90, 210, 130));
             go.SetBounds(504, 10, 104, 34);
             go.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             go.Click += (s, e) => DoSearch();
